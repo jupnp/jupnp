@@ -37,18 +37,23 @@ import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.types.SoapActionType;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.model.types.UnsignedIntegerTwoBytes;
+import org.jupnp.support.avtransport.AVTransportException;
 import org.jupnp.support.avtransport.impl.AVTransportService;
+import org.jupnp.support.avtransport.impl.AVTransportStateMachine;
+import org.jupnp.support.avtransport.impl.state.AbstractState;
+import org.jupnp.support.model.AVTransport;
 import org.jupnp.support.model.Channel;
+import org.jupnp.support.model.TransportAction;
 import org.jupnp.support.renderingcontrol.AbstractAudioRenderingControl;
 import org.jupnp.support.renderingcontrol.RenderingControlException;
 import org.jupnp.transport.impl.SOAPActionProcessorImpl;
+import org.jupnp.util.statemachine.States;
 
 public class AvServiceSoapArgumentTest {
 
     @Test
     void selectPresetAcceptsNamesProvidedByTheRenderer() throws Exception {
-        LocalService<TestRenderer> service = new AnnotationLocalServiceBinder().read(TestRenderer.class);
-        service.setManager(new DefaultServiceManager<>(service, TestRenderer.class));
+        LocalService<TestRenderer> service = bindService(TestRenderer.class);
         TestRenderer renderer = service.getManager().getImplementation();
         assertEquals("FactoryDefaults,Movie",
                 renderer.listPresets(AbstractAudioRenderingControl.getDefaultInstanceID()));
@@ -63,35 +68,68 @@ public class AvServiceSoapArgumentTest {
 
     @Test
     void getVolumeAcceptsTheStandardBottomChannel() throws Exception {
-        LocalService<TestRenderer> service = new AnnotationLocalServiceBinder().read(TestRenderer.class);
-        service.setManager(new DefaultServiceManager<>(service, TestRenderer.class));
-
-        ActionInvocation<LocalService> invocation = readAction(service, "GetVolume", "<Channel>B</Channel>");
-        service.getExecutor(invocation.getAction()).execute(invocation);
+        LocalService<TestRenderer> service = bindService(TestRenderer.class);
+        ActionInvocation<LocalService> invocation = invokeAction(service, "GetVolume", "<Channel>B</Channel>");
 
         assertNull(invocation.getFailure());
         assertEquals(new UnsignedIntegerTwoBytes(42), invocation.getOutput("CurrentVolume").getValue());
     }
 
     @Test
-    void unsupportedAvTransportModesKeepTheirActionSpecificFaultCodes() throws Exception {
-        LocalService<?> service = new AnnotationLocalServiceBinder().read(AVTransportService.class);
-        assertArgumentError(710, service, "Seek", "<Unit>Unknown</Unit><Target>0</Target>");
-        assertArgumentError(712, service, "SetPlayMode", "<NewPlayMode>Unknown</NewPlayMode>");
-        assertArgumentError(713, service, "SetRecordQualityMode",
-                "<NewRecordQualityMode>Unknown</NewRecordQualityMode>");
-        assertDoesNotThrow(() -> readAction(service, "Seek", "<Unit>TRACK_NR</Unit><Target>1</Target>"));
+    void volumeActionsHonorRendererSpecificRangeAndChannel() throws Exception {
+        LocalService<TestRenderer> service = bindService(TestRenderer.class);
+        ActionInvocation<LocalService> setVolume = invokeAction(service, "SetVolume",
+                "<Channel>Master</Channel><DesiredVolume>150</DesiredVolume>");
+        assertNull(setVolume.getFailure());
+        assertEquals(new UnsignedIntegerTwoBytes(150), service.getManager().getImplementation().volume);
+
+        ActionInvocation<LocalService> getVolume = invokeAction(service, "GetVolume",
+                "<Channel>X_ACME_HEIGHT</Channel>");
+        assertNull(getVolume.getFailure());
+        assertEquals(new UnsignedIntegerTwoBytes(75), getVolume.getOutput("CurrentVolume").getValue());
     }
 
-    private static void assertArgumentError(int code, LocalService<?> service, String action, String arguments) {
+    @Test
+    void avTransportHandlersAcceptVendorDefinedModes() throws Exception {
+        LocalService<TestTransport> service = bindService(TestTransport.class);
+        assertNull(invokeAction(service, "SetPlayMode", "<NewPlayMode>X_ACME_PARTY</NewPlayMode>").getFailure());
+        assertNull(invokeAction(service, "SetRecordQualityMode",
+                "<NewRecordQualityMode>X_ACME_STUDIO</NewRecordQualityMode>").getFailure());
+
+        TestTransport transport = service.getManager().getImplementation();
+        assertEquals("X_ACME_PARTY", transport.vendorPlayMode);
+        assertEquals("X_ACME_STUDIO", transport.vendorRecordQualityMode);
+    }
+
+    @Test
+    void unsupportedAvTransportModesKeepTheirActionSpecificFaultCodes() throws Exception {
+        LocalService<TestTransport> service = bindService(TestTransport.class);
         UnsupportedDataException failure = assertThrows(UnsupportedDataException.class,
-                () -> readAction(service, action, arguments));
-        assertEquals(code, assertInstanceOf(ActionException.class, failure.getCause()).getErrorCode());
+                () -> readAction(service, "Seek", "<Unit>Unknown</Unit><Target>0</Target>"));
+        assertEquals(710, assertInstanceOf(ActionException.class, failure.getCause()).getErrorCode());
+        assertDoesNotThrow(() -> readAction(service, "Seek", "<Unit>TRACK_NR</Unit><Target>1</Target>"));
+
+        assertEquals(712,
+                invokeAction(service, "SetPlayMode", "<NewPlayMode>Unknown</NewPlayMode>").getFailure().getErrorCode());
+        assertEquals(712, invokeAction(service, "SetPlayMode", "<NewPlayMode/>").getFailure().getErrorCode());
+        assertEquals(713,
+                invokeAction(service, "SetRecordQualityMode", "<NewRecordQualityMode>Unknown</NewRecordQualityMode>")
+                        .getFailure().getErrorCode());
+    }
+
+    private static <T> LocalService<T> bindService(Class<T> serviceClass) throws Exception {
+        LocalService<T> service = new AnnotationLocalServiceBinder().read(serviceClass);
+        service.setManager(new DefaultServiceManager<>(service, serviceClass));
+        return service;
     }
 
     private static ActionInvocation<LocalService> selectPreset(LocalService<?> service, String name) throws Exception {
-        ActionInvocation<LocalService> invocation = readAction(service, "SelectPreset",
-                "<PresetName>" + name + "</PresetName>");
+        return invokeAction(service, "SelectPreset", "<PresetName>" + name + "</PresetName>");
+    }
+
+    private static ActionInvocation<LocalService> invokeAction(LocalService<?> service, String action, String arguments)
+            throws Exception {
+        ActionInvocation<LocalService> invocation = readAction(service, action, arguments);
         service.getExecutor(invocation.getAction()).execute(invocation);
         return invocation;
     }
@@ -111,9 +149,54 @@ public class AvServiceSoapArgumentTest {
         return invocation;
     }
 
+    public static class TestTransport extends AVTransportService<AVTransport> {
+
+        private String vendorPlayMode;
+        private String vendorRecordQualityMode;
+
+        public TestTransport() {
+            super(TestTransportStateMachine.class, TestTransportState.class);
+        }
+
+        @Override
+        public void setPlayMode(UnsignedIntegerFourBytes instance, String mode) throws AVTransportException {
+            if ("X_ACME_PARTY".equals(mode)) {
+                vendorPlayMode = mode;
+            } else {
+                super.setPlayMode(instance, mode);
+            }
+        }
+
+        @Override
+        public void setRecordQualityMode(UnsignedIntegerFourBytes instance, String mode) throws AVTransportException {
+            if ("X_ACME_STUDIO".equals(mode)) {
+                vendorRecordQualityMode = mode;
+            } else {
+                super.setRecordQualityMode(instance, mode);
+            }
+        }
+    }
+
+    @States(TestTransportState.class)
+    public interface TestTransportStateMachine extends AVTransportStateMachine {
+    }
+
+    public static class TestTransportState extends AbstractState<AVTransport> {
+
+        public TestTransportState(AVTransport transport) {
+            super(transport);
+        }
+
+        @Override
+        public TransportAction[] getCurrentTransportActions() {
+            return new TransportAction[0];
+        }
+    }
+
     public static class TestRenderer extends AbstractAudioRenderingControl {
 
         private String selectedPreset;
+        private UnsignedIntegerTwoBytes volume;
 
         @Override
         public String listPresets(UnsignedIntegerFourBytes instance) {
@@ -141,11 +224,15 @@ public class AvServiceSoapArgumentTest {
 
         @Override
         public UnsignedIntegerTwoBytes getVolume(UnsignedIntegerFourBytes instance, String channel) {
+            if ("X_ACME_HEIGHT".equals(channel)) {
+                return new UnsignedIntegerTwoBytes(75);
+            }
             return new UnsignedIntegerTwoBytes("B".equals(channel) ? 42 : 0);
         }
 
         @Override
         public void setVolume(UnsignedIntegerFourBytes instance, String channel, UnsignedIntegerTwoBytes volume) {
+            this.volume = volume;
         }
 
         @Override

@@ -37,6 +37,7 @@ public class StateVariableTypeDetails implements Validatable {
     private final String defaultValue;
     private final String[] allowedValues;
     private final StateVariableAllowedValueRange allowedValueRange;
+    private final boolean enforceAllowedValues;
 
     public StateVariableTypeDetails(Datatype datatype) {
         this(datatype, null, null, null);
@@ -48,10 +49,16 @@ public class StateVariableTypeDetails implements Validatable {
 
     public StateVariableTypeDetails(Datatype datatype, String defaultValue, String[] allowedValues,
             StateVariableAllowedValueRange allowedValueRange) {
+        this(datatype, defaultValue, allowedValues, allowedValueRange, true);
+    }
+
+    public StateVariableTypeDetails(Datatype datatype, String defaultValue, String[] allowedValues,
+            StateVariableAllowedValueRange allowedValueRange, boolean enforceAllowedValues) {
         this.datatype = datatype;
         this.defaultValue = defaultValue;
         this.allowedValues = allowedValues;
         this.allowedValueRange = allowedValueRange;
+        this.enforceAllowedValues = enforceAllowedValues;
     }
 
     public Datatype getDatatype() {
@@ -74,6 +81,13 @@ public class StateVariableTypeDetails implements Validatable {
 
     public StateVariableAllowedValueRange getAllowedValueRange() {
         return allowedValueRange;
+    }
+
+    /**
+     * Whether to enforce the allowed values or range on incoming SOAP arguments.
+     */
+    public boolean shouldEnforceAllowedValues() {
+        return enforceAllowedValues;
     }
 
     /**

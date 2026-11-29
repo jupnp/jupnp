@@ -307,7 +307,13 @@ class ActionInvokeIncomingTest {
         try {
             ActionException failure = incomingRemoteCallRestricted("SetMode", "NewMode", "", "Normal");
             assertEquals(ErrorCode.ARGUMENT_VALUE_OUT_OF_RANGE.getCode(), failure.getErrorCode());
-            assertTrue(appender.list.stream().noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN)));
+            failure = incomingRemoteCallRestricted("SetModeWithCustomFault", "NewMode", "Unknown", "Normal");
+            assertEquals(710, failure.getErrorCode());
+
+            assertEquals(2, appender.list.stream().filter(event -> event.getLevel() == Level.DEBUG
+                    && event.getFormattedMessage().startsWith("Rejected action argument:")).count());
+            assertTrue(appender.list.stream().noneMatch(
+                    event -> event.getLevel().isGreaterOrEqual(Level.WARN) || event.getThrowableProxy() != null));
         } finally {
             logger.detachAppender(appender);
             appender.stop();
@@ -348,7 +354,8 @@ class ActionInvokeIncomingTest {
 
         ActionSampleData.LocalTestServiceWithRestrictedValues impl = (ActionSampleData.LocalTestServiceWithRestrictedValues) service
                 .getManager().getImplementation();
-        assertEquals(expectedState, actionName.equals("SetMode") ? impl.getMode() : (Object) impl.getLoadLevelTarget());
+        assertEquals(expectedState,
+                argumentName.equals("NewMode") ? impl.getMode() : (Object) impl.getLoadLevelTarget());
 
         IncomingActionResponseMessage responseMessage = new IncomingActionResponseMessage(response);
         ActionInvocation responseInvocation = new ActionInvocation(action);

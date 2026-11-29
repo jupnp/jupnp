@@ -137,6 +137,12 @@ public class ActionSampleData {
             mode = newMode;
         }
 
+        @UpnpAction
+        public void setModeWithCustomFault(
+                @UpnpInputArgument(name = "NewMode", stateVariable = "Mode", allowedValueErrorCode = 710) String newMode) {
+            setMode(newMode);
+        }
+
         @UpnpAction(out = @UpnpOutputArgument(name = "RetMode"))
         public String getMode() {
             return mode;

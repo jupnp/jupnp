@@ -17,6 +17,7 @@ package org.jupnp.protocol.sync;
 
 import org.jupnp.UpnpService;
 import org.jupnp.model.UnsupportedDataException;
+import org.jupnp.model.action.ActionArgumentValueException;
 import org.jupnp.model.action.ActionCancelledException;
 import org.jupnp.model.action.ActionException;
 import org.jupnp.model.action.RemoteActionInvocation;
@@ -127,8 +128,7 @@ public class ReceivingAction extends ReceivingSync<StreamRequestMessage, StreamR
 
         } catch (UnsupportedDataException e) {
             Throwable cause = Exceptions.unwrap(e);
-            if (cause instanceof ActionException
-                    && ((ActionException) cause).getErrorCode() == ErrorCode.ARGUMENT_VALUE_OUT_OF_RANGE.getCode()) {
+            if (cause instanceof ActionArgumentValueException) {
                 logger.debug("Rejected action argument: {}", cause.getMessage());
             } else {
                 logger.warn("Error reading action request XML body", e);

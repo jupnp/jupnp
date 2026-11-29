@@ -61,13 +61,13 @@ import org.jupnp.support.model.TransportStatus;
         @UpnpStateVariable(name = "PossiblePlaybackStorageMedia", sendEvents = false, datatype = "string", defaultValue = "NETWORK"),
         @UpnpStateVariable(name = "PossibleRecordStorageMedia", sendEvents = false, datatype = "string", defaultValue = "NOT_IMPLEMENTED"),
         @UpnpStateVariable( // TODO
-                name = "CurrentPlayMode", sendEvents = false, defaultValue = "NORMAL", allowedValuesEnum = PlayMode.class),
+                name = "CurrentPlayMode", sendEvents = false, defaultValue = "NORMAL", allowedValuesEnum = PlayMode.class, enforceAllowedValues = false),
         @UpnpStateVariable( // TODO
                 name = "TransportPlaySpeed", sendEvents = false, datatype = "string", defaultValue = "1"), // 1, 1/2, 2,
                                                                                                            // -1, 1/10,
                                                                                                            // etc.
         @UpnpStateVariable(name = "RecordMediumWriteStatus", sendEvents = false, defaultValue = "NOT_IMPLEMENTED", allowedValuesEnum = RecordMediumWriteStatus.class),
-        @UpnpStateVariable(name = "CurrentRecordQualityMode", sendEvents = false, defaultValue = "NOT_IMPLEMENTED", allowedValuesEnum = RecordQualityMode.class),
+        @UpnpStateVariable(name = "CurrentRecordQualityMode", sendEvents = false, defaultValue = "NOT_IMPLEMENTED", allowedValuesEnum = RecordQualityMode.class, enforceAllowedValues = false),
         @UpnpStateVariable(name = "PossibleRecordQualityModes", sendEvents = false, datatype = "string", defaultValue = "NOT_IMPLEMENTED"),
         @UpnpStateVariable(name = "NumberOfTracks", sendEvents = false, datatype = "ui4", defaultValue = "0"),
         @UpnpStateVariable(name = "CurrentTrack", sendEvents = false, datatype = "ui4", defaultValue = "0"),
@@ -275,13 +275,13 @@ public abstract class AbstractAVTransportService implements LastChangeDelegator 
 
     @UpnpAction
     public abstract void setPlayMode(@UpnpInputArgument(name = "InstanceID") UnsignedIntegerFourBytes instanceId,
-            @UpnpInputArgument(name = "NewPlayMode", stateVariable = "CurrentPlayMode", allowedValueErrorCode = 712) String newPlayMode)
+            @UpnpInputArgument(name = "NewPlayMode", stateVariable = "CurrentPlayMode") String newPlayMode)
             throws AVTransportException;
 
     @UpnpAction
     public abstract void setRecordQualityMode(
             @UpnpInputArgument(name = "InstanceID") UnsignedIntegerFourBytes instanceId,
-            @UpnpInputArgument(name = "NewRecordQualityMode", stateVariable = "CurrentRecordQualityMode", allowedValueErrorCode = 713) String newRecordQualityMode)
+            @UpnpInputArgument(name = "NewRecordQualityMode", stateVariable = "CurrentRecordQualityMode") String newRecordQualityMode)
             throws AVTransportException;
 
     @UpnpAction(name = "GetCurrentTransportActions", out = @UpnpOutputArgument(name = "Actions", stateVariable = "CurrentTransportActions"))
