@@ -50,7 +50,7 @@ import org.jupnp.support.renderingcontrol.lastchange.RenderingControlVariable;
         @UpnpStateVariable(name = "VolumeDB", sendEvents = false, datatype = "i2", allowedValueMinimum = -36864, allowedValueMaximum = 32767, enforceAllowedValues = false),
         @UpnpStateVariable(name = "Loudness", sendEvents = false, datatype = "boolean"),
         @UpnpStateVariable(name = "A_ARG_TYPE_Channel", sendEvents = false, allowedValuesEnum = Channel.class, enforceAllowedValues = false),
-        @UpnpStateVariable(name = "A_ARG_TYPE_PresetName", sendEvents = false, datatype = "string"),
+        @UpnpStateVariable(name = "A_ARG_TYPE_PresetName", sendEvents = false, allowedValuesEnum = PresetName.class, enforceAllowedValues = false),
         @UpnpStateVariable(name = "A_ARG_TYPE_InstanceID", sendEvents = false, datatype = "ui4")
 
 })

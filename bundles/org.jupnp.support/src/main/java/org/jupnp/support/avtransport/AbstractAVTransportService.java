@@ -100,16 +100,7 @@ import org.jupnp.support.model.TransportStatus;
                                                                                                        // Pause, Seek,
                                                                                                        // Next, Previous
                                                                                                        // and Record
-        @UpnpStateVariable(name = "A_ARG_TYPE_SeekMode", sendEvents = false, allowedValuesEnum = SeekMode.class), // The
-                                                                                                                  // 'type'
-                                                                                                                  // of
-                                                                                                                  // seek
-                                                                                                                  // we
-                                                                                                                  // can
-                                                                                                                  // perform
-                                                                                                                  // (or
-                                                                                                                  // should
-                                                                                                                  // perform)
+        @UpnpStateVariable(name = "A_ARG_TYPE_SeekMode", sendEvents = false, allowedValuesEnum = SeekMode.class, enforceAllowedValues = false),
         @UpnpStateVariable(name = "A_ARG_TYPE_SeekTarget", sendEvents = false, datatype = "string"), // The actual seek
                                                                                                      // (offset or
                                                                                                      // whatever) value
@@ -261,7 +252,7 @@ public abstract class AbstractAVTransportService implements LastChangeDelegator 
 
     @UpnpAction
     public abstract void seek(@UpnpInputArgument(name = "InstanceID") UnsignedIntegerFourBytes instanceId,
-            @UpnpInputArgument(name = "Unit", stateVariable = "A_ARG_TYPE_SeekMode", allowedValueErrorCode = 710) String unit,
+            @UpnpInputArgument(name = "Unit", stateVariable = "A_ARG_TYPE_SeekMode") String unit,
             @UpnpInputArgument(name = "Target", stateVariable = "A_ARG_TYPE_SeekTarget") String target)
             throws AVTransportException;
 

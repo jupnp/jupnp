@@ -19,13 +19,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.URI;
 
+import javax.xml.xpath.XPathFactory;
+
 import org.junit.jupiter.api.Test;
 import org.jupnp.binding.annotations.AnnotationLocalServiceBinder;
 import org.jupnp.binding.annotations.UpnpAction;
 import org.jupnp.binding.annotations.UpnpInputArgument;
+import org.jupnp.binding.xml.ServiceDescriptorBinder;
+import org.jupnp.binding.xml.UDA10ServiceDescriptorBinderImpl;
 import org.jupnp.model.DefaultServiceManager;
-import org.jupnp.model.UnsupportedDataException;
-import org.jupnp.model.action.ActionException;
 import org.jupnp.model.action.ActionInvocation;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.UpnpMessage;
@@ -33,8 +35,13 @@ import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.control.IncomingActionRequestMessage;
 import org.jupnp.model.message.header.SoapActionHeader;
 import org.jupnp.model.message.header.UpnpHeader;
+import org.jupnp.model.meta.DeviceDetails;
+import org.jupnp.model.meta.DeviceIdentity;
+import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.types.SoapActionType;
+import org.jupnp.model.types.UDADeviceType;
+import org.jupnp.model.types.UDN;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.model.types.UnsignedIntegerTwoBytes;
 import org.jupnp.support.avtransport.AVTransportException;
@@ -43,11 +50,13 @@ import org.jupnp.support.avtransport.impl.AVTransportStateMachine;
 import org.jupnp.support.avtransport.impl.state.AbstractState;
 import org.jupnp.support.model.AVTransport;
 import org.jupnp.support.model.Channel;
+import org.jupnp.support.model.SeekMode;
 import org.jupnp.support.model.TransportAction;
 import org.jupnp.support.renderingcontrol.AbstractAudioRenderingControl;
 import org.jupnp.support.renderingcontrol.RenderingControlException;
 import org.jupnp.transport.impl.SOAPActionProcessorImpl;
 import org.jupnp.util.statemachine.States;
+import org.w3c.dom.Document;
 
 public class AvServiceSoapArgumentTest {
 
@@ -64,6 +73,18 @@ public class AvServiceSoapArgumentTest {
 
         assertEquals(701, selectPreset(service, "Unknown").getFailure().getErrorCode());
         assertEquals("Movie", renderer.selectedPreset);
+    }
+
+    @Test
+    void renderingControlDescriptorAdvertisesFactoryDefaults() throws Exception {
+        LocalService<TestRenderer> service = bindService(TestRenderer.class);
+        LocalDevice renderer = new LocalDevice(new DeviceIdentity(new UDN("test-renderer")),
+                new UDADeviceType("MediaRenderer", 1), new DeviceDetails("Test renderer"), service);
+        ServiceDescriptorBinder binder = new UDA10ServiceDescriptorBinderImpl();
+        Document descriptor = binder.buildDOM(renderer.getServices()[0]);
+
+        assertEquals("FactoryDefaults", XPathFactory.newInstance().newXPath()
+                .evaluate("//stateVariable[name='A_ARG_TYPE_PresetName']/allowedValueList/allowedValue", descriptor));
     }
 
     @Test
@@ -102,12 +123,22 @@ public class AvServiceSoapArgumentTest {
     }
 
     @Test
+    void seekUsesModesAcceptedByTheRenderer() throws Exception {
+        LocalService<TestTransport> service = bindService(TestTransport.class);
+        TestTransport transport = service.getManager().getImplementation();
+
+        assertNull(invokeAction(service, "Seek", "<Unit>rel_time</Unit><Target>00:01:00</Target>").getFailure());
+        assertEquals("rel_time", transport.rendererSeekMode);
+        assertNull(invokeAction(service, "Seek", "<Unit>X_DLNA_REL_BYTE</Unit><Target>100</Target>").getFailure());
+        assertEquals("X_DLNA_REL_BYTE", transport.rendererSeekMode);
+        assertNull(invokeAction(service, "Seek", "<Unit>TRACK_NR</Unit><Target>1</Target>").getFailure());
+    }
+
+    @Test
     void unsupportedAvTransportModesKeepTheirActionSpecificFaultCodes() throws Exception {
         LocalService<TestTransport> service = bindService(TestTransport.class);
-        UnsupportedDataException failure = assertThrows(UnsupportedDataException.class,
-                () -> readAction(service, "Seek", "<Unit>Unknown</Unit><Target>0</Target>"));
-        assertEquals(710, assertInstanceOf(ActionException.class, failure.getCause()).getErrorCode());
-        assertDoesNotThrow(() -> readAction(service, "Seek", "<Unit>TRACK_NR</Unit><Target>1</Target>"));
+        ActionInvocation<LocalService> seek = invokeAction(service, "Seek", "<Unit>Unknown</Unit><Target>0</Target>");
+        assertEquals(710, assertInstanceOf(AVTransportException.class, seek.getFailure()).getErrorCode());
 
         assertEquals(712,
                 invokeAction(service, "SetPlayMode", "<NewPlayMode>Unknown</NewPlayMode>").getFailure().getErrorCode());
@@ -129,13 +160,6 @@ public class AvServiceSoapArgumentTest {
 
     private static ActionInvocation<LocalService> invokeAction(LocalService<?> service, String action, String arguments)
             throws Exception {
-        ActionInvocation<LocalService> invocation = readAction(service, action, arguments);
-        service.getExecutor(invocation.getAction()).execute(invocation);
-        return invocation;
-    }
-
-    private static ActionInvocation<LocalService> readAction(LocalService<?> service, String action, String arguments)
-            throws Exception {
         StreamRequestMessage request = new StreamRequestMessage(UpnpRequest.Method.POST, URI.create("/control"));
         request.getHeaders().add(UpnpHeader.Type.SOAPACTION,
                 new SoapActionHeader(new SoapActionType(service.getServiceType(), action)));
@@ -146,6 +170,7 @@ public class AvServiceSoapArgumentTest {
         IncomingActionRequestMessage incoming = new IncomingActionRequestMessage(request, service);
         ActionInvocation<LocalService> invocation = new ActionInvocation<>(incoming.getAction());
         new SOAPActionProcessorImpl().readBody(incoming, invocation);
+        service.getExecutor(invocation.getAction()).execute(invocation);
         return invocation;
     }
 
@@ -153,9 +178,19 @@ public class AvServiceSoapArgumentTest {
 
         private String vendorPlayMode;
         private String vendorRecordQualityMode;
+        private String rendererSeekMode;
 
         public TestTransport() {
             super(TestTransportStateMachine.class, TestTransportState.class);
+        }
+
+        @Override
+        public void seek(UnsignedIntegerFourBytes instance, String unit, String target) throws AVTransportException {
+            if ("REL_TIME".equalsIgnoreCase(unit) || "X_DLNA_REL_BYTE".equals(unit)) {
+                rendererSeekMode = unit;
+            } else {
+                super.seek(instance, unit, target);
+            }
         }
 
         @Override
@@ -185,6 +220,9 @@ public class AvServiceSoapArgumentTest {
 
         public TestTransportState(AVTransport transport) {
             super(transport);
+        }
+
+        public void seek(SeekMode unit, String target) {
         }
 
         @Override
