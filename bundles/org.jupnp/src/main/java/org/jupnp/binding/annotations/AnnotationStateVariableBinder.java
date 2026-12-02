@@ -165,7 +165,7 @@ public class AnnotationStateVariableBinder {
         }
 
         StateVariableTypeDetails typeDetails = new StateVariableTypeDetails(datatype, defaultValue, allowedValues,
-                allowedValueRange);
+                allowedValueRange, getAnnotation().enforceAllowedValues());
 
         StateVariableEventDetails eventDetails = new StateVariableEventDetails(sendEvents, eventMaximumRateMillis,
                 eventMinimumDelta);
