@@ -518,3 +518,38 @@ private int restricted;
 ```
 
 Note that this provider will only be queried when your annotations are being processed, once when your service is bound in jUPnP.
+
+### Validation of incoming action arguments
+
+These restrictions are not only advertised in the service descriptor, they are also enforced.
+When a control point invokes an action, jUPnP checks every input argument against the related state variable before your action method is called:
+
+- If the state variable declares a list of allowed values, the argument must match one of them exactly.
+- If the state variable declares a value range, the argument must not be less than the minimum or more than the maximum.
+  The step is only advertised in the service descriptor; values that are not aligned to it are accepted.
+
+A request that fails this check is answered with the UPnP error `601` ("Argument Value Out of Range") and your action method is not called.
+
+:::note
+Earlier versions of jUPnP passed such values on to the action method.
+A value that your action method used to reject itself, for example with error `600`, is now rejected with `601` before the method runs.
+:::
+
+If the supported values depend on the concrete device or instance, for example because a subclass supports vendor-defined values in addition to the declared ones, the declared restriction can be too strict.
+In that case, disable the check for the state variable and validate the argument in your action method instead:
+
+```java
+@UpnpStateVariable(allowedValues = { "Foo", "Bar", "Baz" }, enforceAllowedValues = false)
+private String restricted;
+```
+
+The allowed values or the range are still advertised in the service descriptor.
+
+If a service specification defines its own error code for a restricted argument, declare it on the input argument and jUPnP returns it instead of `601`:
+
+```java
+@UpnpAction
+public void setRestricted(@UpnpInputArgument(name = "NewRestricted", allowedValueErrorCode = 712) String restricted) {
+    this.restricted = restricted;
+}
+```
