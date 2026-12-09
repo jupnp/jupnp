@@ -90,6 +90,30 @@
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <!-- bnd-process only adds and updates files in its output directory. Empty it first, so classes and
+               resources removed since the previous build are not packaged again. The phase precedes the one of
+               bnd-process (process-classes), so this does not depend on the order of the plugins. -->
+          <execution>
+            <id>clean-bnd-output</id>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+            <phase>compile</phase>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset>
+                  <directory>${project.build.directory}/bnd</directory>
+                </fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
         <configuration>
           <classesDirectory>${project.build.directory}/bnd</classesDirectory>

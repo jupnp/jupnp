@@ -23,9 +23,14 @@ import org.jupnp.binding.annotations.UpnpServiceType;
 import org.jupnp.binding.annotations.UpnpStateVariable;
 import org.jupnp.model.DefaultServiceManager;
 import org.jupnp.model.meta.LocalService;
+import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.support.avtransport.lastchange.AVTransportLastChangeParser;
+import org.jupnp.support.contentdirectory.AbstractContentDirectoryService;
 import org.jupnp.support.contentdirectory.DIDLParser;
+import org.jupnp.support.model.BrowseFlag;
+import org.jupnp.support.model.BrowseResult;
 import org.jupnp.support.model.DIDLContent;
+import org.jupnp.support.model.SortCriterion;
 import org.jupnp.support.renderingcontrol.lastchange.RenderingControlLastChangeParser;
 import org.jupnp.transport.TransportConfiguration;
 import org.jupnp.transport.TransportConfigurationProvider;
@@ -52,6 +57,16 @@ public class Main {
         Object value = service.getAccessor("Status").read(service.getManager().getImplementation());
         if (!Boolean.TRUE.equals(value)) {
             throw new AssertionError("Failed to access private service state");
+        }
+
+        // Bind a private field that a service inherits from the support library.
+        LocalService<ExampleContentDirectory> contentDirectory = new AnnotationLocalServiceBinder()
+                .read(ExampleContentDirectory.class);
+        contentDirectory.setManager(new DefaultServiceManager<>(contentDirectory, ExampleContentDirectory.class));
+        Object updateId = contentDirectory.getAccessor("SystemUpdateID")
+                .read(contentDirectory.getManager().getImplementation());
+        if (!new UnsignedIntegerFourBytes(0).equals(updateId)) {
+            throw new AssertionError("Failed to access inherited private service state");
         }
 
         // Exercise XML parsing and bundled schema resources from both libraries.
@@ -89,5 +104,13 @@ public class Main {
     public static class ExampleService {
         @UpnpStateVariable
         private boolean status = true;
+    }
+
+    public static class ExampleContentDirectory extends AbstractContentDirectoryService {
+        @Override
+        public BrowseResult browse(String objectID, BrowseFlag browseFlag, String filter, long firstResult,
+                long maxResults, SortCriterion[] orderby) {
+            return new BrowseResult("", 0, 0);
+        }
     }
 }

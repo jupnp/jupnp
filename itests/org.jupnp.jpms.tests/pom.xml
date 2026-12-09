@@ -44,6 +44,8 @@
 
   <build>
     <plugins>
+      <!-- The modular application needs the packaged jUPnP JARs. A reactor build only provides these from the
+           package phase onwards, so the module path is resolved and the test is run after packaging. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-dependency-plugin</artifactId>
@@ -51,13 +53,13 @@
           <execution>
             <id>module-path</id>
             <goals>
-              <goal>copy-dependencies</goal>
+              <goal>build-classpath</goal>
             </goals>
-            <phase>process-test-resources</phase>
+            <phase>pre-integration-test</phase>
             <configuration>
               <includeGroupIds>org.jupnp,org.eclipse.jetty,javax.servlet,org.slf4j</includeGroupIds>
               <includeScope>runtime</includeScope>
-              <outputDirectory>${project.build.directory}/module-path/${jpms.transport}</outputDirectory>
+              <outputProperty>jpms.modulePath</outputProperty>
             </configuration>
           </execution>
         </executions>
@@ -67,11 +69,17 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <systemPropertyVariables>
-            <jpms.modulePath>${project.build.directory}/module-path/${jpms.transport}</jpms.modulePath>
+            <jpms.modulePath>${jpms.modulePath}</jpms.modulePath>
             <jpms.sources>${project.basedir}/src/test/resources/jpms</jpms.sources>
             <jpms.transport>${jpms.transport}</jpms.transport>
           </systemPropertyVariables>
         </configuration>
+        <executions>
+          <execution>
+            <id>default-test</id>
+            <phase>integration-test</phase>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
