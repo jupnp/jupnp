@@ -271,21 +271,29 @@ public class PortMappingListener extends DefaultRegistryListener {
             }
             // Until the gateway answered or the request timed out, which can be after the shutdown gave up
             setup.adding = true;
-            new PortMappingAdd(connectionService, registry.getUpnpService().getControlPoint(), pm) {
+            try {
+                new PortMappingAdd(connectionService, registry.getUpnpService().getControlPoint(), pm) {
 
-                @Override
-                public void success(ActionInvocation invocation) {
-                    logger.debug("Port mapping added: {}", pm);
-                    activeForService.add(pm);
-                }
+                    @Override
+                    public void success(ActionInvocation invocation) {
+                        logger.debug("Port mapping added: {}", pm);
+                        activeForService.add(pm);
+                    }
 
-                @Override
-                public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
-                    handleFailureMessage("Failed to add port mapping: " + pm);
-                    handleFailureMessage("Reason: " + defaultMsg);
-                }
-            }.run(); // Synchronous!
-            setup.adding = false;
+                    @Override
+                    public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
+                        handleFailureMessage("Failed to add port mapping: " + pm);
+                        handleFailureMessage("Reason: " + defaultMsg);
+                    }
+                }.run(); // Synchronous!
+            } catch (RuntimeException e) {
+                // The action, its arguments and their datatypes are whatever the remote device described, the
+                // mappings that have been added to it must still be remembered
+                handleFailureMessage("Failed to add port mapping: " + pm);
+                handleFailureMessage("Reason: " + e);
+            } finally {
+                setup.adding = false;
+            }
         }
     }
 
@@ -389,20 +397,27 @@ public class PortMappingListener extends DefaultRegistryListener {
                     return;
                 }
                 logger.debug("Trying to delete port mapping on IGD: {}", pm);
-                new PortMappingDelete(service, controlPoint, pm) {
+                try {
+                    new PortMappingDelete(service, controlPoint, pm) {
 
-                    @Override
-                    public void success(ActionInvocation invocation) {
-                        logger.debug("Port mapping deleted: {}", pm);
-                        activeForService.remove(pm);
-                    }
+                        @Override
+                        public void success(ActionInvocation invocation) {
+                            logger.debug("Port mapping deleted: {}", pm);
+                            activeForService.remove(pm);
+                        }
 
-                    @Override
-                    public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
-                        handleFailureMessage("Failed to delete port mapping: " + pm);
-                        handleFailureMessage("Reason: " + defaultMsg);
-                    }
-                }.run(); // Synchronous!
+                        @Override
+                        public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
+                            handleFailureMessage("Failed to delete port mapping: " + pm);
+                            handleFailureMessage("Reason: " + defaultMsg);
+                        }
+                    }.run(); // Synchronous!
+                } catch (RuntimeException e) {
+                    // The action, its arguments and their datatypes are whatever the remote device described, it
+                    // must not keep the other mappings from being deleted nor abort the shutdown of the registry
+                    handleFailureMessage("Failed to delete port mapping: " + pm);
+                    handleFailureMessage("Reason: " + e);
+                }
             }
         }
     }

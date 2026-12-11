@@ -37,7 +37,26 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Support for setup and teardown of an arbitrary number of connections with a manager peer.
+ * Support for setup and teardown of connections with a manager peer.
+ * <p>
+ * The number of active connections is limited by {@link #getMaxActiveConnections()}, by default to 32, override the
+ * method to change the limit. The limit is shared by the connections a peer sets up with the
+ * <code>PrepareForConnection</code> action, the connections this service sets up with
+ * {@link #createConnectionWithPeer}, and the connections given to the constructor. When it is reached, no further
+ * connection is set up:
+ * </p>
+ * <ul>
+ * <li>The <code>PrepareForConnection</code> action fails with the error code 704
+ * ({@link ConnectionManagerErrorCode#LOCAL_RESTRICTIONS}).</li>
+ * <li>{@link #createConnectionWithPeer} does not call the peer, it calls {@link #peerFailure} with an invocation that
+ * failed with the same error and without a response message, and returns <code>-1</code>.</li>
+ * </ul>
+ * <p>
+ * A connection is only released by the <code>ConnectionComplete</code> action and by a successful
+ * {@link #closeConnectionWithPeer}, connections do not expire. A peer that never completes the connections it has
+ * prepared therefore keeps them occupied, and once these are as many as the limit, no other connection can be set
+ * up.
+ * </p>
  *
  * @author Christian Bauer
  * @author Alessio Gaeta
@@ -59,6 +78,37 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
     protected AbstractPeeringConnectionManagerService(PropertyChangeSupport propertyChangeSupport,
             ProtocolInfos sourceProtocolInfo, ProtocolInfos sinkProtocolInfo, ConnectionInfo... activeConnections) {
         super(propertyChangeSupport, sourceProtocolInfo, sinkProtocolInfo, activeConnections);
+    }
+
+    /**
+     * The maximum number of active connections, including those a peer opens through the
+     * <code>PrepareForConnection</code> action, override to change.
+     * <p>
+     * Any peer on the network can call <code>PrepareForConnection</code> and every connection is kept until it
+     * is closed, so the number of connections has to be limited.
+     * </p>
+     *
+     * @return The maximum size of the active connections map.
+     */
+    protected int getMaxActiveConnections() {
+        return 32;
+    }
+
+    /**
+     * The maximum length of the <code>RemoteProtocolInfo</code> and <code>PeerConnectionManager</code> arguments
+     * of the <code>PrepareForConnection</code> action, override to change.
+     * <p>
+     * Both arguments are kept in the stored {@link ConnectionInfo} for as long as the connection is active.
+     * </p>
+     *
+     * @return The maximum length of the string representation of each argument.
+     */
+    protected int getMaxArgumentLength() {
+        return 1024;
+    }
+
+    private boolean atConnectionLimit() {
+        return activeConnections.size() >= getMaxActiveConnections();
     }
 
     protected synchronized int getNewConnectionId() {
@@ -98,6 +148,17 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
             @UpnpInputArgument(name = "Direction", stateVariable = "A_ARG_TYPE_Direction") String direction)
             throws ActionException {
 
+        if (atConnectionLimit()) {
+            throw new ConnectionManagerException(ConnectionManagerErrorCode.LOCAL_RESTRICTIONS,
+                    "Maximum number of active connections reached: " + activeConnections.size());
+        }
+        if (remoteProtocolInfo != null && remoteProtocolInfo.toString().length() > getMaxArgumentLength()) {
+            throw new ConnectionManagerException(ErrorCode.ARGUMENT_VALUE_INVALID, "RemoteProtocolInfo is too long");
+        }
+        if (peerConnectionManager != null && peerConnectionManager.toString().length() > getMaxArgumentLength()) {
+            throw new ConnectionManagerException(ErrorCode.ARGUMENT_VALUE_INVALID, "PeerConnectionManager is too long");
+        }
+
         int connectionId = getNewConnectionId();
 
         ConnectionInfo.Direction dir;
@@ -131,6 +192,10 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
 
     /**
      * Generate a new local connection identifier, prepare the peer, store connection details.
+     * <p>
+     * The peer is not called if the local connection limit is reached, see {@link #getMaxActiveConnections()}. This
+     * is reported like a failed call of the peer.
+     * </p>
      *
      * @return <code>-1</code> if the
      *         {@link #peerFailure(org.jupnp.model.action.ActionInvocation, org.jupnp.model.message.UpnpResponse, String)}
@@ -145,10 +210,9 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
 
         final int localConnectionID = getNewConnectionId();
 
-        logger.debug("Creating new connection ID {} with peer: {}", localConnectionID, peerService);
         final boolean[] failed = new boolean[1];
-        new PrepareForConnection(peerService, controlPoint, protInfo, localServiceReference, localConnectionID,
-                direction) {
+        final PrepareForConnection prepareForConnection = new PrepareForConnection(peerService, controlPoint, protInfo,
+                localServiceReference, localConnectionID, direction) {
             @Override
             public void received(ActionInvocation<?> invocation, int peerConnectionID, int rcsID, int avTransportID) {
                 ConnectionInfo info = new ConnectionInfo(localConnectionID, rcsID, avTransportID, protInfo,
@@ -164,7 +228,20 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
                 AbstractPeeringConnectionManagerService.this.peerFailure(invocation, operation, defaultMsg);
                 failed[0] = true;
             }
-        }.run(); // Synchronous execution! We "reserved" a new connection ID earlier!
+        };
+
+        if (atConnectionLimit()) {
+            // The peer is not called. Callers expect that peerFailure() has been called when -1 is returned, so the
+            // refusal is reported like the other failures: with the invocation, here the one that was not sent
+            logger.debug("Maximum number of active connections reached: {}", activeConnections.size());
+            ActionInvocation<?> invocation = prepareForConnection.getActionInvocation();
+            invocation.setFailure(new ConnectionManagerException(ConnectionManagerErrorCode.LOCAL_RESTRICTIONS,
+                    "Maximum number of active connections reached: " + activeConnections.size()));
+            prepareForConnection.failure(invocation, null, "Error: " + invocation.getFailure().getMessage());
+        } else {
+            logger.debug("Creating new connection ID {} with peer: {}", localConnectionID, peerService);
+            prepareForConnection.run(); // Synchronous execution! We "reserved" a new connection ID earlier!
+        }
 
         return failed[0] ? -1 : localConnectionID;
     }
@@ -209,14 +286,17 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
      * Called when connection creation or closing with a peer failed.
      * <p>
      * This is the failure result of an action invocation on the peer's connection
-     * management service. The execution of the
+     * management service, or of an invocation that was not sent to the peer because the local connection limit is
+     * reached, see {@link #getMaxActiveConnections()}. The execution of the
      * {@link #createConnectionWithPeer(org.jupnp.model.ServiceReference, org.jupnp.controlpoint.ControlPoint, org.jupnp.model.meta.Service, org.jupnp.support.model.ProtocolInfo , org.jupnp.support.model.ConnectionInfo.Direction)}
      * and
      * {@link #closeConnectionWithPeer(org.jupnp.controlpoint.ControlPoint, org.jupnp.model.meta.Service, org.jupnp.support.model.ConnectionInfo)}
      * methods will block until this method completes handling any failure.
      * </p>
      *
-     * @param invocation The underlying action invocation of the remote connection manager service.
+     * @param invocation The underlying action invocation of the remote connection manager service, its failure has the
+     *            error code 704 ({@link ConnectionManagerErrorCode#LOCAL_RESTRICTIONS}) if the local connection limit
+     *            is reached.
      * @param operation The network message response if there was a response, or <code>null</code>.
      * @param defaultFailureMessage A user-friendly error message generated from the invocation exception and response.
      */

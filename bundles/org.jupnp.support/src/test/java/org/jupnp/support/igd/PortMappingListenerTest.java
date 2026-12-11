@@ -15,7 +15,9 @@
  */
 package org.jupnp.support.igd;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -85,18 +87,70 @@ class PortMappingListenerTest {
         final RemoteService connectionService = new RemoteService(new UDAServiceType("WANIPConnection", 2),
                 new UDAServiceId("WANIPConnection"), URI.create("service.xml"), URI.create("control"),
                 URI.create("events"));
+        final RemoteDevice gateway = gateway(connectionService);
+
+        final Service<?, ?> discovered = new PortMappingListener(new PortMapping()).discoverConnectionService(gateway);
+
+        assertSame(connectionService, discovered);
+    }
+
+    @Test
+    void deviceAddedSurvivesServiceWithoutAddAction() throws Exception {
+        final RemoteService connectionService = serviceWithoutActions();
+        final RemoteDevice gateway = gateway(connectionService);
+        final List<String> failures = new ArrayList<>();
+        final PortMappingListener listener = listener(new PortMapping(), failures);
+
+        assertDoesNotThrow(() -> listener.deviceAdded(registry(), gateway));
+
+        // A gateway on which no port mapping was added isn't kept
+        assertNull(listener.activePortMappings.get(connectionService));
+        assertEquals(2, failures.size());
+    }
+
+    @Test
+    void beforeShutdownContinuesAfterServiceWithoutDeleteAction() throws Exception {
+        final PortMapping portMapping = new PortMapping();
+        // The services are cleaned up in parallel
+        final List<String> failures = new CopyOnWriteArrayList<>();
+        final PortMappingListener listener = listener(portMapping, failures);
+        // The field refers to the port mappings of the registry which the listener was called for last
+        listener.deviceRemoved(registry(), gateway(serviceWithoutActions()));
+        listener.activePortMappings.put(serviceWithoutActions(), new ArrayList<>(List.of(portMapping)));
+        listener.activePortMappings.put(serviceWithoutActions(), new ArrayList<>(List.of(portMapping)));
+
+        assertDoesNotThrow(() -> listener.beforeShutdown(registry()));
+
+        // Two messages for each of the two services, the first one did not end the iteration
+        assertEquals(4, failures.size());
+    }
+
+    private PortMappingListener listener(final PortMapping portMapping, final List<String> failures) {
+        return new PortMappingListener(portMapping) {
+            @Override
+            protected void handleFailureMessage(final String s) {
+                failures.add(s);
+            }
+        };
+    }
+
+    /**
+     * What the descriptor of a remote service that declares neither AddPortMapping nor DeletePortMapping is turned
+     * into.
+     */
+    private RemoteService serviceWithoutActions() throws Exception {
+        return new RemoteService(new UDAServiceType("WANIPConnection", 1), new UDAServiceId("WANIPConnection"),
+                URI.create("service.xml"), URI.create("control"), URI.create("events"));
+    }
+
+    private RemoteDevice gateway(final RemoteService connectionService) throws Exception {
         final RemoteDevice connectionDevice = new RemoteDevice(identity("connection"),
                 new UDADeviceType("WANConnectionDevice", 2), new DeviceDetails("WAN connection"),
                 new RemoteService[] { connectionService });
         final RemoteDevice wanDevice = new RemoteDevice(identity("wan"), new UDADeviceType("WANDevice", 2),
                 new DeviceDetails("WAN device"), new RemoteService[0], new RemoteDevice[] { connectionDevice });
-        final RemoteDevice gateway = new RemoteDevice(identity("gateway"),
-                new UDADeviceType("InternetGatewayDevice", 2), new DeviceDetails("Internet gateway"),
-                new RemoteService[0], new RemoteDevice[] { wanDevice });
-
-        final Service<?, ?> discovered = new PortMappingListener(new PortMapping()).discoverConnectionService(gateway);
-
-        assertSame(connectionService, discovered);
+        return new RemoteDevice(identity("gateway"), new UDADeviceType("InternetGatewayDevice", 2),
+                new DeviceDetails("Internet gateway"), new RemoteService[0], new RemoteDevice[] { wanDevice });
     }
 
     @Test
@@ -184,7 +238,8 @@ class PortMappingListenerTest {
         listener.beforeShutdown(registry());
 
         assertEquals(Set.of(), gateway.forwardedPorts);
-        assertEquals(8, failures.size(), failures.toString());
+        // Two messages for each of them
+        assertEquals(16, failures.size(), failures.toString());
     }
 
     @Test
