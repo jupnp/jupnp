@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.io.StringReader;
 import java.lang.reflect.Constructor;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -132,6 +133,8 @@ public abstract class LastChangeParser extends SAXParser {
 
     class RootHandler extends SAXParser.Handler<Event> {
 
+        private final Map<UnsignedIntegerFourBytes, InstanceID> instanceIDs = new HashMap<>();
+
         RootHandler(Event instance, SAXParser parser) {
             super(instance, parser);
         }
@@ -147,8 +150,14 @@ public abstract class LastChangeParser extends SAXParser {
             if (CONSTANTS.InstanceID.equals(localName)) {
                 String valAttr = attributes.getValue(CONSTANTS.val.name());
                 if (valAttr != null) {
-                    InstanceID instanceID = new InstanceID(new UnsignedIntegerFourBytes(valAttr));
-                    getInstance().getInstanceIDs().add(instanceID);
+                    // A repeated ID continues its instance instead of adding another one for readers to look up
+                    UnsignedIntegerFourBytes id = new UnsignedIntegerFourBytes(valAttr);
+                    InstanceID instanceID = instanceIDs.get(id);
+                    if (instanceID == null) {
+                        instanceID = new Event.ParsedInstance(id);
+                        instanceIDs.put(id, instanceID);
+                        getInstance().getInstanceIDs().add(instanceID);
+                    }
                     new InstanceIDHandler(instanceID, this);
                 }
             }

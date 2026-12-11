@@ -38,6 +38,11 @@ public class InstanceID {
         this.values = values;
     }
 
+    /**
+     * @return The ID of this instance. An instance that was read from a received <em>LastChange</em> document returns
+     *         a copy, so changing the returned value does not change the ID of that instance: replace the instance
+     *         in the event to change it. An instance created by the application returns the value it was given.
+     */
     public UnsignedIntegerFourBytes getId() {
         return id;
     }
