@@ -28,6 +28,8 @@ import java.util.Set;
  */
 public class ModelUtil {
 
+    private static final int MAX_DIAGNOSTIC_STRING_LENGTH = 80;
+
     /**
      * True if this class is executing on an Android runtime
      */
@@ -191,6 +193,30 @@ public class ModelUtil {
             throw new IllegalArgumentException("Can't parse time string: " + s);
         }
         return (Long.parseLong(split[0]) * 3600) + (Long.parseLong(split[1]) * 60) + (Long.parseLong(split[2]));
+    }
+
+    /**
+     * Prepares a value that is under the control of a remote peer, e.g. a name of a descriptor or a header value, for
+     * a log message.
+     *
+     * @param value The value, its string representation is used.
+     * @return The string representation, cut off after 80 characters and with control characters and Unicode line
+     *         separators replaced by <code>?</code>, so the value can neither fill the log nor add lines to it.
+     */
+    public static String toDiagnosticString(Object value) {
+        String s;
+        try {
+            s = String.valueOf(value);
+        } catch (RuntimeException e) {
+            // Like SLF4J: an object that fails validation may not have a working toString()
+            s = "[FAILED toString() of " + value.getClass().getName() + "]";
+        }
+        boolean truncated = s.length() > MAX_DIAGNOSTIC_STRING_LENGTH;
+        if (truncated) {
+            s = s.substring(0, MAX_DIAGNOSTIC_STRING_LENGTH);
+        }
+        s = s.replaceAll("[\\p{Cntrl}\u0085\u2028\u2029]", "?");
+        return truncated ? s + "…" : s;
     }
 
     /**

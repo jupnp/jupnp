@@ -21,6 +21,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jupnp.model.ModelUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,8 @@ import org.slf4j.LoggerFactory;
  * @author Christian Bauer
  */
 public class CallbackHeader extends UpnpHeader<List<URL>> {
+
+    private static final int MAX_DISCARDED_URLS_LOGGED = 3;
 
     private final Logger logger = LoggerFactory.getLogger(CallbackHeader.class);
 
@@ -61,13 +64,18 @@ public class CallbackHeader extends UpnpHeader<List<URL>> {
         String[] split = s.split(">");
         try {
             List<URL> urls = new ArrayList<>();
+            // The number of URLs and their content is chosen by the sender: log a few of the discarded URLs without
+            // control characters and in limited length, and count the others
+            int discarded = 0;
             for (String sp : split) {
                 sp = sp.trim();
 
                 // The sender chooses how many URLs this header has, so a discarded URL is only traced, like any
                 // other header value we don't accept (see UpnpHeader#newInstance), and never with a stack trace
                 if (!sp.startsWith("http://")) {
-                    logger.trace("Discarding non-http callback URL: {}", sp);
+                    if (discarded++ < MAX_DISCARDED_URLS_LOGGED) {
+                        logger.trace("Discarding non-http callback URL: {}", ModelUtil.toDiagnosticString(sp));
+                    }
                     continue;
                 }
 
@@ -86,11 +94,17 @@ public class CallbackHeader extends UpnpHeader<List<URL>> {
                      */
                     url.toURI();
                 } catch (URISyntaxException e) {
-                    logger.trace("Discarding callback URL, not a valid URI on this platform: {}", e.getMessage());
+                    if (discarded++ < MAX_DISCARDED_URLS_LOGGED) {
+                        logger.trace("Discarding callback URL, not a valid URI on this platform: {} ({} at index {})",
+                                ModelUtil.toDiagnosticString(url), e.getReason(), e.getIndex());
+                    }
                     continue;
                 }
 
                 urls.add(url);
+            }
+            if (discarded > MAX_DISCARDED_URLS_LOGGED) {
+                logger.trace("Discarded {} more callback URLs", discarded - MAX_DISCARDED_URLS_LOGGED);
             }
             setValue(urls);
         } catch (MalformedURLException e) {

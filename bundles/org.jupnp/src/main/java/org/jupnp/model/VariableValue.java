@@ -89,15 +89,25 @@ public class VariableValue {
     protected void logInvalidXML(String s) {
         // Just display warnings. PS3 Media server sends null char in DIDL-Lite
         // http://www.w3.org/TR/2000/REC-xml-20001006#NT-Char
+        // Report once per value and not once per char, the number of invalid chars is chosen by the sender
         int cp;
         int i = 0;
+        int invalidChars = 0;
+        int firstInvalidChar = 0;
         while (i < s.length()) {
             cp = s.codePointAt(i);
             if (!(cp == 0x9 || cp == 0xA || cp == 0xD || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD)
                     || (cp >= 0x10000 && cp <= 0x10FFFF))) {
-                SpecificationViolationReporter.report("Found invalid XML char code: {}", cp);
+                if (invalidChars == 0) {
+                    firstInvalidChar = cp;
+                }
+                invalidChars++;
             }
             i += Character.charCount(cp);
+        }
+        if (invalidChars > 0) {
+            SpecificationViolationReporter.report("Found {} invalid XML char(s), first invalid char code: {}",
+                    invalidChars, firstInvalidChar);
         }
     }
 

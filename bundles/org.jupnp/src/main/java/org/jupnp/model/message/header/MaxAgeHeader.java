@@ -45,8 +45,13 @@ public class MaxAgeHeader extends UpnpHeader<Integer> {
             throw new InvalidHeaderException("Invalid cache-control value, can't parse max-age seconds: " + s);
         }
 
-        Integer maxAge = Integer.parseInt(matcher.group(1));
-        setValue(maxAge);
+        try {
+            setValue(Integer.parseInt(matcher.group(1)));
+        } catch (NumberFormatException e) {
+            // More seconds than an int can hold: use the default instead of rejecting the header, a message without
+            // max-age is ignored and the device would not be discovered
+            setValue(Constants.MIN_ADVERTISEMENT_AGE_SECONDS);
+        }
     }
 
     @Override

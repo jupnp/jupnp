@@ -21,7 +21,6 @@ import java.util.List;
 import org.jupnp.model.ModelUtil;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
-import org.jupnp.util.SpecificationViolationReporter;
 
 /**
  * Describes an action and its input/output arguments.
@@ -145,7 +144,7 @@ public class Action<S extends Service> implements Validatable {
         if (getName() == null || getName().isEmpty()) {
             errors.add(new ValidationError(getClass(), "name", "Action without name of: " + getService()));
         } else if (!ModelUtil.isValidUDAName(getName())) {
-            SpecificationViolationReporter.report(getService().getDevice(), "Invalid action name: {}", this);
+            ValidationReports.report(getService().getDevice(), "Invalid action name: {}", this);
         }
 
         for (ActionArgument actionArgument : getArguments()) {
@@ -168,15 +167,14 @@ public class Action<S extends Service> implements Validatable {
             if (actionArgument.isReturnValue()) {
                 if (actionArgument.getDirection() == ActionArgument.Direction.IN) {
                     if (!inputRetValueReported) {
-                        SpecificationViolationReporter.report(getService().getDevice(),
-                                "Input argument can not have <retval/>");
+                        ValidationReports.report(getService().getDevice(), "Input argument can not have <retval/>");
                         inputRetValueReported = true;
                     }
                 } else {
                     // Report once per action, not once per argument: a remote descriptor controls both the number
                     // of arguments and the length of the action name repeated in each report
                     if (retValueArgument != null && !multipleRetValuesReported) {
-                        SpecificationViolationReporter.report(getService().getDevice(),
+                        ValidationReports.report(getService().getDevice(),
                                 "Only one argument of action '{}' can be <retval/>", getName());
                         multipleRetValuesReported = true;
                     }
@@ -190,7 +188,7 @@ public class Action<S extends Service> implements Validatable {
             for (int j = 0; j < retValueArgumentIndex; j++) {
                 ActionArgument a = getArguments()[j];
                 if (a.getDirection() == ActionArgument.Direction.OUT) {
-                    SpecificationViolationReporter.report(getService().getDevice(),
+                    ValidationReports.report(getService().getDevice(),
                             "Argument '{}' of action '{}' is <retval/> but not the first OUT argument",
                             retValueArgument.getName(), getName());
                     break;

@@ -54,7 +54,13 @@ public class TimeoutHeader extends UpnpHeader<Integer> {
         }
 
         if (matcher.group(1) != null) {
-            setValue(Integer.parseInt(matcher.group(1)));
+            try {
+                setValue(Integer.parseInt(matcher.group(1)));
+            } catch (NumberFormatException e) {
+                // More seconds than an int can hold, UDA sets no upper bound: use the default instead of rejecting the
+                // header, a subscribe or renewal response without timeout fails although the device has accepted it
+                setValue(UserConstants.DEFAULT_SUBSCRIPTION_DURATION_SECONDS);
+            }
         } else {
             setValue(INFINITE_VALUE);
         }

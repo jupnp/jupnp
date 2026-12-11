@@ -22,7 +22,6 @@ import org.jupnp.model.ModelUtil;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.types.Datatype;
-import org.jupnp.util.SpecificationViolationReporter;
 
 /**
  * Describes a single action argument, either input or output.
@@ -135,10 +134,9 @@ public class ActionArgument<S extends Service> implements Validatable {
         if (getName() == null || getName().isEmpty()) {
             errors.add(new ValidationError(getClass(), "name", "Argument without name of: " + getAction()));
         } else if (!ModelUtil.isValidUDAName(getName())) {
-            SpecificationViolationReporter.report(getAction().getService().getDevice(), "Invalid argument name: {}",
-                    this);
+            ValidationReports.report(getAction().getService().getDevice(), "Invalid argument name: {}", this);
         } else if (getName().length() > 32) {
-            SpecificationViolationReporter.report(getAction().getService().getDevice(),
+            ValidationReports.report(getAction().getService().getDevice(),
                     "Argument name should be less than 32 characters: {}", this);
         }
 

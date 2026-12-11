@@ -138,7 +138,13 @@ public abstract class DLNAAttribute<T> {
                 LOGGER.trace("Invalid DLNA attribute value for tested type: {} - {}", attributeClass.getSimpleName(),
                         e.getMessage());
                 attr = null;
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
+                // The value comes from the remote peer: a parser that fails with another exception has not accepted
+                // the value either, so don't log it as an error and don't return the unfinished attribute
+                LOGGER.trace("Unparsable DLNA attribute value for tested type: {} - {}", attributeClass.getSimpleName(),
+                        e.toString());
+                attr = null;
+            } catch (ReflectiveOperationException e) {
                 LOGGER.error("Error instantiating DLNA attribute of type '{}' with value: {}", type, attributeValue, e);
             }
         }

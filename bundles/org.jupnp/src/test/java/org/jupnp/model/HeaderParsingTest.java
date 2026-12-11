@@ -18,9 +18,13 @@ package org.jupnp.model;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
+import org.jupnp.model.message.StreamRequestMessage;
+import org.jupnp.model.message.UpnpMessage;
+import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.header.*;
 import org.jupnp.model.types.DeviceType;
 import org.jupnp.model.types.NamedDeviceType;
@@ -193,6 +197,15 @@ class HeaderParsingTest {
         MaxAgeHeader header = new MaxAgeHeader();
         header.setString("max-age=1234, foobar=baz");
         assertEquals(1234, header.getValue());
+    }
+
+    @Test
+    void parseMaxAgeHeaderOutOfIntRange() {
+        // A max-age that does not fit into an int must not make the header (and thereby the advertisement of the
+        // device) unusable, the default applies
+        UpnpHeader header = UpnpHeader.newInstance(UpnpHeader.Type.MAX_AGE, "max-age=99999999999");
+        assertInstanceOf(MaxAgeHeader.class, header);
+        assertEquals(Constants.MIN_ADVERTISEMENT_AGE_SECONDS, header.getValue());
     }
 
     @Test
@@ -559,5 +572,112 @@ class HeaderParsingTest {
         assertEquals("token", header.getValue().getToken());
         assertEquals("value", header.getValue().getValue());
         assertEquals("token=\"value\"", header.getString());
+    }
+
+    @Test
+    void parseHeaderValuesRejectedWithUncheckedExceptions() {
+        Logger logger = (Logger) LoggerFactory.getLogger(UpnpHeader.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            // The parsers of these values fail with other exceptions than InvalidHeaderException: no header must
+            // be returned (in particular not one with the default value of its class) and no error must be logged.
+            // The exception is a timeout with more seconds than an int can hold: like a max-age out of range, it gets
+            // the default, a subscribe or renewal response without timeout would fail the subscription
+            assertNull(UpnpHeader.newInstance(UpnpHeader.Type.PRAGMA, "=\""));
+            assertNull(UpnpHeader.newInstance(UpnpHeader.Type.RANGE, "bytes=a"));
+            assertNull(UpnpHeader.newInstance(UpnpHeader.Type.CONTENT_RANGE, "bytes a"));
+            assertNull(UpnpHeader.newInstance(UpnpHeader.Type.CONTENT_TYPE, "x"));
+            UpnpHeader timeout = UpnpHeader.newInstance(UpnpHeader.Type.TIMEOUT, "Second-99999999999");
+            assertInstanceOf(TimeoutHeader.class, timeout);
+            assertEquals(UserConstants.DEFAULT_SUBSCRIPTION_DURATION_SECONDS, timeout.getValue());
+            assertNull(UpnpHeader.newInstance(UpnpHeader.Type.EXT_IFACE_MAC, "x"));
+            assertTrue(appender.list.stream().noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN)));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void parseCallbackHeaderLogsDiscardedURLWithoutStackTrace() {
+        Logger logger = (Logger) LoggerFactory.getLogger(CallbackHeader.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        // Discarded URLs are only traced
+        Level level = logger.getLevel();
+        logger.setLevel(Level.TRACE);
+        try {
+            CallbackHeader header = new CallbackHeader();
+            // Accepted as URL but not as URI
+            header.setString("<http://127.0.0.1/a b\u2028" + "path".repeat(100) + "><http://127.0.0.1/ok>");
+
+            assertEquals(1, header.getValue().size());
+            assertEquals("http://127.0.0.1/ok", header.getValue().get(0).toString());
+            assertEquals(1, appender.list.size());
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.TRACE, event.getLevel());
+            assertNull(event.getThrowableProxy());
+            assertEquals(
+                    "Discarding callback URL, not a valid URI on this platform: http://127.0.0.1/a b?"
+                            + "path".repeat(100).substring(0, 59) + "… (Illegal character in path at index 18)",
+                    event.getFormattedMessage());
+        } finally {
+            logger.setLevel(level);
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void parseCallbackHeaderLimitsLoggingOfDiscardedURLs() {
+        Logger logger = (Logger) LoggerFactory.getLogger(CallbackHeader.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        // Discarded URLs are only traced
+        Level level = logger.getLevel();
+        logger.setLevel(Level.TRACE);
+        try {
+            StringBuilder value = new StringBuilder("<http://127.0.0.1/ok>");
+            for (int i = 0; i < 50; i++) {
+                value.append("<ftp://127.0.0.1/").append(i).append("\t").append("path".repeat(100)).append(">");
+            }
+            CallbackHeader header = new CallbackHeader();
+            header.setString(value.toString());
+
+            assertEquals(1, header.getValue().size());
+            assertEquals(4, appender.list.size());
+            assertEquals(
+                    "Discarding non-http callback URL: ftp://127.0.0.1/0?" + "path".repeat(100).substring(0, 62) + "…",
+                    appender.list.get(0).getFormattedMessage());
+            assertEquals("Discarded 47 more callback URLs", appender.list.get(3).getFormattedMessage());
+        } finally {
+            logger.setLevel(level);
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void unsupportedContentTypeCharsetIsLoggedWithoutStackTrace() {
+        Logger logger = (Logger) LoggerFactory.getLogger(UpnpMessage.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            StreamRequestMessage message = new StreamRequestMessage(UpnpRequest.Method.POST, URI.create("/control"));
+            message.getHeaders().add(UpnpHeader.Type.CONTENT_TYPE,
+                    new ContentTypeHeader(MimeType.valueOf("text/xml;charset=\"" + "x-unknown".repeat(100) + "\"")));
+
+            assertEquals(StandardCharsets.UTF_8, message.getContentTypeCharset());
+            assertEquals(1, appender.list.size());
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.WARN, event.getLevel());
+            assertNull(event.getThrowableProxy());
+            assertEquals("UpnpMessage has unsupported charset '" + "x-unknown".repeat(100).substring(0, 80)
+                    + "…' using UTF-8 instead", event.getFormattedMessage());
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }
