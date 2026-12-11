@@ -74,6 +74,12 @@
       <plugin>
         <groupId>biz.aQute.bnd</groupId>
         <artifactId>bnd-maven-plugin</artifactId>
+        <configuration>
+          <!-- Keep generated module descriptors out of javac's output directory so subsequent
+               compilations and the existing tests continue to use the classpath. -->
+          <outputDir>${project.build.directory}/bnd</outputDir>
+          <manifestPath>${project.build.directory}/bnd/META-INF/MANIFEST.MF</manifestPath>
+        </configuration>
         <executions>
           <execution>
             <goals>
@@ -84,10 +90,35 @@
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <!-- bnd-process only adds and updates files in its output directory. Empty it first, so classes and
+               resources removed since the previous build are not packaged again. The phase precedes the one of
+               bnd-process (process-classes), so this does not depend on the order of the plugins. -->
+          <execution>
+            <id>clean-bnd-output</id>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+            <phase>compile</phase>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset>
+                  <directory>${project.build.directory}/bnd</directory>
+                </fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-jar-plugin</artifactId>
         <configuration>
+          <classesDirectory>${project.build.directory}/bnd</classesDirectory>
           <archive>
-            <manifestFile>${project.build.outputDirectory}/META-INF/MANIFEST.MF</manifestFile>
+            <manifestFile>${project.build.directory}/bnd/META-INF/MANIFEST.MF</manifestFile>
           </archive>
           <skipIfEmpty>true</skipIfEmpty>
         </configuration>
