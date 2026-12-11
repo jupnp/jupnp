@@ -28,6 +28,7 @@ import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
+import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.meta.Service;
 import org.jupnp.model.resource.Resource;
 import org.jupnp.model.types.DeviceType;
@@ -453,14 +454,40 @@ public interface Registry {
     void unregisterPendingRemoteSubscription(RemoteGENASubscription subscription);
 
     /**
-     * Called internally by the UPnP stack, during GENA protocol execution.
-     * <p>
-     * Get a remote subscription from its subscriptionId. If the subscription can't be found,
-     * wait for one of pending remote subscription procedures to terminate, until the subscription
-     * has been found or until there are no more pending subscription procedures.
-     * </p>
+     * Finds an established remote subscription, possibly waiting briefly for a pending subscription.
+     *
+     * @return the subscription or <code>null</code> if it could not be found.
      */
     RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId);
+
+    /**
+     * Finds a remote subscription for the service associated with an event callback resource.
+     * Implementations can limit waiting to pending subscriptions for that service.
+     * <p>
+     * Like the callback path, a service is identified by its {@link Service#getReference()}, the UDN of its device
+     * and its service ID. The subscription can refer to another instance of the service.
+     * </p>
+     */
+    default RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId, RemoteService service) {
+        RemoteGENASubscription subscription = getWaitRemoteSubscription(subscriptionId);
+        return subscription != null && service != null
+                && service.getReference().equals(subscription.getService().getReference()) ? subscription : null;
+    }
+
+    /**
+     * Called internally by the UPnP stack, during GENA protocol execution.
+     * <p>
+     * An event whose subscription was not found by {@link #getWaitRemoteSubscription(String, RemoteService)} might
+     * still be the initial event of a subscription which is being established: the lookup can give up waiting before
+     * the subscription procedure has terminated. The subscription identifier of such an event is not known to be
+     * invalid.
+     * </p>
+     *
+     * @return <code>true</code> if a subscription procedure for the given service is executing.
+     */
+    default boolean hasPendingRemoteSubscription(RemoteService service) {
+        return false;
+    }
 
     // #################################################################################################
 

@@ -266,5 +266,9 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
         }
         logger.trace("Response could not be send to subscriber, removing local GENA subscription: {}", subscription);
         getUpnpService().getRegistry().removeLocalSubscription(subscription);
+
+        // This is also called when responseSent() failed, which may have registered the subscription on the service
+        // already. Without the registry nobody else is going to remove that listener.
+        subscription.end(null);
     }
 }

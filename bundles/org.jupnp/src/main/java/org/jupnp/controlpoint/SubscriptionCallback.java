@@ -253,7 +253,7 @@ public abstract class SubscriptionCallback implements Runnable {
         SendingSubscribe protocol;
         try {
             protocol = getControlPoint().getProtocolFactory().createSendingSubscribe(remoteSubscription);
-        } catch (ProtocolCreationException e) {
+        } catch (ProtocolCreationException | IllegalArgumentException e) {
             failed(subscription, null, e);
             return;
         }

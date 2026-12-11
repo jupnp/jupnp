@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.jupnp.UpnpService;
 import org.jupnp.controlpoint.SubscriptionCallback;
 import org.jupnp.data.SampleData;
+import org.jupnp.data.SampleDeviceRoot;
+import org.jupnp.data.SampleServiceOne;
 import org.jupnp.mock.MockRouter;
 import org.jupnp.mock.MockUpnpService;
 import org.jupnp.model.NetworkAddress;
@@ -114,6 +116,65 @@ class OutgoingSubscriptionFailureTest {
         for (Boolean testAssertion : testAssertions) {
             assertTrue(testAssertion);
         }
+    }
+
+    @Test
+    void subscriptionUnusableEventSubscriptionURL() {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+
+        final List<Boolean> testAssertions = new ArrayList<>();
+
+        // Register remote device and its service, the event subscription URI can't be converted to an URL
+        RemoteService service = new SampleServiceOne() {
+            @Override
+            public URI getEventSubscriptionURI() {
+                return URI.create("gena://10.0.0.123/events");
+            }
+        }.newInstanceRemote(SampleData.getRemoteServiceConstructor());
+        RemoteDevice device = new SampleDeviceRoot(SampleData.createRemoteDeviceIdentity(), service, null)
+                .newInstance(SampleData.getRemoteDeviceConstructor());
+        upnpService.getRegistry().addDevice(device);
+
+        SubscriptionCallback callback = new SubscriptionCallback(service) {
+            @Override
+            protected void failed(GENASubscription subscription, UpnpResponse responseStatus, Exception exception,
+                    String defaultMsg) {
+                // Should fail without response but with the exception of the URL creation
+                assertNull(responseStatus);
+                assertInstanceOf(IllegalArgumentException.class, exception);
+                testAssertions.add(true);
+            }
+
+            @Override
+            public void established(GENASubscription subscription) {
+                testAssertions.add(false);
+            }
+
+            @Override
+            public void ended(GENASubscription subscription, CancelReason reason, UpnpResponse responseStatus) {
+                testAssertions.add(false);
+            }
+
+            @Override
+            public void eventReceived(GENASubscription subscription) {
+                testAssertions.add(false);
+            }
+
+            @Override
+            public void eventsMissed(GENASubscription subscription, int numberOfMissedEvents) {
+                testAssertions.add(false);
+            }
+        };
+
+        upnpService.getControlPoint().execute(callback);
+
+        assertEquals(1, testAssertions.size());
+        for (Boolean testAssertion : testAssertions) {
+            assertTrue(testAssertion);
+        }
+
+        assertTrue(upnpService.getRouter().getSentStreamRequestMessages().isEmpty());
     }
 
     @Test

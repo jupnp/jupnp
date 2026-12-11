@@ -63,6 +63,7 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
 
     final List<URL> callbackURLs;
 
+    private PropertyChangeSupport preparedListenerSupport;
     private PropertyChangeSupport listenerSupport;
     private boolean terminated;
 
@@ -87,7 +88,12 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
         long currentTime = System.currentTimeMillis();
         this.currentValues.clear();
 
-        Collection<StateVariableValue> values = getService().getManager().getCurrentState();
+        // Obtain the state and listener support under one manager lock before acknowledging the subscription.
+        Collection<StateVariableValue> values = new ArrayList<>();
+        getService().getManager().execute(manager -> {
+            values.addAll(manager.getCurrentState());
+            preparedListenerSupport = manager.getPropertyChangeSupport();
+        });
 
         logger.trace("Got evented state variable values: {}", values.size());
 
@@ -116,7 +122,10 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
      * Adds a property change listener on the {@link org.jupnp.model.ServiceManager}.
      */
     public void registerOnService() {
-        PropertyChangeSupport support = getService().getManager().getPropertyChangeSupport();
+        PropertyChangeSupport support = preparedListenerSupport;
+        if (support == null) {
+            support = getService().getManager().getPropertyChangeSupport();
+        }
         synchronized (this) {
             if (!terminated && listenerSupport == null) {
                 support.addPropertyChangeListener(this);

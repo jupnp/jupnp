@@ -19,13 +19,16 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import org.jupnp.UpnpService;
@@ -40,6 +43,7 @@ import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
+import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.meta.Service;
 import org.jupnp.model.resource.Resource;
 import org.jupnp.model.types.DeviceType;
@@ -56,11 +60,20 @@ import org.slf4j.LoggerFactory;
  */
 public class RegistryImpl implements Registry {
 
+    private static final long PENDING_EVENT_WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
+    // A stray event with an unknown subscription identifier must not use up the wait of the genuine initial event
+    private static final int PENDING_EVENT_WAITERS_PER_SUBSCRIPTION = 2;
+
     private final Logger logger = LoggerFactory.getLogger(Registry.class);
 
     protected UpnpService upnpService;
     protected RegistryMaintainer registryMaintainer;
     protected final Set<RemoteGENASubscription> pendingSubscriptionsLock = new HashSet<>();
+    // Both maps are guarded by pendingSubscriptionsLock. A null waiter key denotes the legacy unscoped lookup.
+    // Like the event callback path, the keys identify a service by its device UDN and service ID, also for a
+    // subscription which refers to another instance of the service than the callback resource.
+    private final Map<ServiceReference, Integer> pendingSubscriptionsByService = new HashMap<>();
+    private final Map<ServiceReference, Integer> pendingSubscriptionWaiters = new HashMap<>();
     protected Object lock = new Object();
 
     public RegistryImpl() {
@@ -825,7 +838,9 @@ public class RegistryImpl implements Registry {
     @Override
     public void registerPendingRemoteSubscription(RemoteGENASubscription subscription) {
         synchronized (pendingSubscriptionsLock) {
-            pendingSubscriptionsLock.add(subscription);
+            if (pendingSubscriptionsLock.add(subscription)) {
+                pendingSubscriptionsByService.merge(subscription.getService().getReference(), 1, Integer::sum);
+            }
         }
     }
 
@@ -833,6 +848,8 @@ public class RegistryImpl implements Registry {
     public void unregisterPendingRemoteSubscription(RemoteGENASubscription subscription) {
         synchronized (pendingSubscriptionsLock) {
             if (pendingSubscriptionsLock.remove(subscription)) {
+                pendingSubscriptionsByService.computeIfPresent(subscription.getService().getReference(),
+                        (service, count) -> count == 1 ? null : count - 1);
                 pendingSubscriptionsLock.notifyAll();
             }
         }
@@ -840,22 +857,67 @@ public class RegistryImpl implements Registry {
 
     @Override
     public RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId) {
+        return getWaitRemoteSubscription(subscriptionId, null);
+    }
+
+    @Override
+    public RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId, RemoteService service) {
+        ServiceReference reference = service == null ? null : service.getReference();
         synchronized (pendingSubscriptionsLock) {
-            do {
-                RemoteGENASubscription subscription = getRemoteSubscription(subscriptionId);
-                if (subscription != null) {
-                    return subscription;
-                }
-                if (!pendingSubscriptionsLock.isEmpty()) {
-                    try {
-                        logger.trace(
-                                "Subscription not found, waiting for pending subscription procedure to terminate.");
-                        pendingSubscriptionsLock.wait();
-                    } catch (InterruptedException e) {
+            RemoteGENASubscription subscription = getRemoteSubscription(subscriptionId);
+            if (subscription != null) {
+                return reference == null || reference.equals(subscription.getService().getReference()) ? subscription
+                        : null;
+            }
+            // An event may wait only for pending subscriptions to its own callback service, and only a few events
+            // per pending subscription. The caller uses hasPendingRemoteSubscription() to tell an event that could
+            // not wait, or not long enough, from an event with an invalid subscription identifier.
+            if (pendingSubscriptionWaiters.getOrDefault(reference, 0) >= PENDING_EVENT_WAITERS_PER_SUBSCRIPTION
+                    * getPendingSubscriptionCount(reference)) {
+                return null;
+            }
+            pendingSubscriptionWaiters.merge(reference, 1, Integer::sum);
+            long deadline = System.nanoTime() + getPendingEventWaitNanos();
+            try {
+                while (getPendingSubscriptionCount(reference) > 0) {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(pendingSubscriptionsLock, remaining);
+                    subscription = getRemoteSubscription(subscriptionId);
+                    if (subscription != null) {
+                        return reference == null || reference.equals(subscription.getService().getReference())
+                                ? subscription
+                                : null;
                     }
                 }
-            } while (!pendingSubscriptionsLock.isEmpty());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pendingSubscriptionWaiters.computeIfPresent(reference, (key, count) -> count == 1 ? null : count - 1);
+            }
+            return null;
         }
-        return null;
+    }
+
+    @Override
+    public boolean hasPendingRemoteSubscription(RemoteService service) {
+        synchronized (pendingSubscriptionsLock) {
+            return getPendingSubscriptionCount(service == null ? null : service.getReference()) > 0;
+        }
+    }
+
+    /**
+     * @return The time in nanoseconds an event with an unknown subscription identifier waits at most for the pending
+     *         subscription procedures of its service.
+     */
+    protected long getPendingEventWaitNanos() {
+        return PENDING_EVENT_WAIT_NANOS;
+    }
+
+    private int getPendingSubscriptionCount(ServiceReference service) {
+        return service == null ? pendingSubscriptionsLock.size()
+                : pendingSubscriptionsByService.getOrDefault(service, 0);
     }
 }

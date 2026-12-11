@@ -16,6 +16,7 @@
 package org.jupnp.protocol.sync;
 
 import org.jupnp.UpnpService;
+import org.jupnp.model.ServiceReference;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.gena.RemoteGENASubscription;
 import org.jupnp.model.message.StreamRequestMessage;
@@ -67,6 +68,9 @@ public class ReceivingEvent extends ReceivingSync<StreamRequestMessage, Outgoing
 
         final IncomingEventRequestMessage requestMessage = new IncomingEventRequestMessage(getInputMessage(),
                 resource.getModel());
+        // The callback path only identifies the service by its device UDN and service ID. A subscription can refer to
+        // another instance of the service, for example if the device graph was replaced while it was kept.
+        final ServiceReference callbackService = resource.getModel().getReference();
 
         // Error conditions UDA 1.0 section 4.2.1
         if (requestMessage.getSubscrptionId() == null) {
@@ -99,7 +103,7 @@ public class ReceivingEvent extends ReceivingSync<StreamRequestMessage, Outgoing
             // Pass the parsing failure on to any listeners, so they can take action if necessary
             final RemoteGENASubscription subscription = getUpnpService().getRegistry()
                     .getRemoteSubscription(requestMessage.getSubscrptionId());
-            if (subscription != null) {
+            if (subscription != null && callbackService.equals(subscription.getService().getReference())) {
                 getUpnpService().getConfiguration().getRegistryListenerExecutor()
                         .execute(() -> subscription.invalidMessage(e));
             }
@@ -107,15 +111,27 @@ public class ReceivingEvent extends ReceivingSync<StreamRequestMessage, Outgoing
             return new OutgoingEventResponseMessage(new UpnpResponse(UpnpResponse.Status.INTERNAL_SERVER_ERROR));
         }
 
-        // get the remove subscription, if the subscription can't be found, wait for pending subscription
-        // requests to finish
-        final RemoteGENASubscription subscription = getUpnpService().getRegistry()
-                .getWaitRemoteSubscription(requestMessage.getSubscrptionId());
+        // An initial event can arrive before the subscription response for this callback resource.
+        RemoteGENASubscription foundSubscription = getUpnpService().getRegistry()
+                .getWaitRemoteSubscription(requestMessage.getSubscrptionId(), resource.getModel());
 
-        if (subscription == null) {
-            logger.debug("Invalid subscription ID, no active subscription: {}", requestMessage);
-            return new OutgoingEventResponseMessage(new UpnpResponse(UpnpResponse.Status.PRECONDITION_FAILED));
+        if (foundSubscription == null) {
+            // The lookup does not wait for every pending subscription, and not for long. As long as a subscription to
+            // this service is pending, the event might be its initial event. The publisher terminates a subscription
+            // when it is told that the subscription ID is invalid, so only say that if it is certain.
+            if (getUpnpService().getRegistry().hasPendingRemoteSubscription(resource.getModel())) {
+                logger.debug("No active subscription yet, but a pending subscription to the service: {}",
+                        requestMessage);
+                return new OutgoingEventResponseMessage(new UpnpResponse(UpnpResponse.Status.SERVICE_UNAVAILABLE));
+            }
+            // Nothing is pending anymore, a subscription that was is registered by now if it has been established
+            foundSubscription = getUpnpService().getRegistry().getRemoteSubscription(requestMessage.getSubscrptionId());
+            if (foundSubscription == null || !callbackService.equals(foundSubscription.getService().getReference())) {
+                logger.debug("Invalid subscription ID, no active subscription: {}", requestMessage);
+                return new OutgoingEventResponseMessage(new UpnpResponse(UpnpResponse.Status.PRECONDITION_FAILED));
+            }
         }
+        final RemoteGENASubscription subscription = foundSubscription;
 
         getUpnpService().getConfiguration().getRegistryListenerExecutor().execute(() -> {
             logger.trace("Calling active subscription with event state variable values");

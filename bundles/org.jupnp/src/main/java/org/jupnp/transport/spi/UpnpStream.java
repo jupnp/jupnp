@@ -101,7 +101,14 @@ public abstract class UpnpStream implements Runnable {
      */
     protected void responseSent(StreamResponseMessage responseMessage) {
         if (syncProtocol != null) {
-            syncProtocol.responseSent(responseMessage);
+            try {
+                syncProtocol.responseSent(responseMessage);
+            } catch (RuntimeException e) {
+                // Some transports call this from a callback of their container, which only logs an exception. Tell
+                // the protocol, so it can undo what it has prepared for a response which counts as delivered.
+                logger.warn("Protocol failed after its response was sent: {}", syncProtocol, e);
+                syncProtocol.responseException(e);
+            }
         }
     }
 

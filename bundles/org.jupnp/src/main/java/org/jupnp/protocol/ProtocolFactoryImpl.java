@@ -15,6 +15,9 @@
  */
 package org.jupnp.protocol;
 
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URL;
 import java.util.List;
@@ -52,6 +55,7 @@ import org.jupnp.protocol.sync.SendingEvent;
 import org.jupnp.protocol.sync.SendingRenewal;
 import org.jupnp.protocol.sync.SendingSubscribe;
 import org.jupnp.protocol.sync.SendingUnsubscribe;
+import org.jupnp.transport.Router;
 import org.jupnp.transport.RouterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -224,12 +228,38 @@ public class ProtocolFactoryImpl implements ProtocolFactory {
     public SendingSubscribe createSendingSubscribe(RemoteGENASubscription subscription)
             throws ProtocolCreationException {
         try {
-            List<NetworkAddress> activeStreamServers = getUpnpService().getRouter().getActiveStreamServers(
-                    subscription.getService().getDevice().getIdentity().getDiscoveredOnLocalAddress());
+            Router router = getUpnpService().getRouter();
+            // The device can reach us on the address from which we send the request to it. The address on which it
+            // was discovered is derived from the source address of an SSDP datagram, which anybody on the network
+            // can forge, so it is only used if the former is not available.
+            InetAddress localAddress = getLocalAddressFacing(subscription.getEventSubscriptionURL());
+            List<NetworkAddress> activeStreamServers = router.getActiveStreamServers(localAddress);
+            if (activeStreamServers.stream().noneMatch(server -> server.getAddress().equals(localAddress))) {
+                // Unknown, or no stream server is listening on that address
+                activeStreamServers = router.getActiveStreamServers(
+                        subscription.getService().getDevice().getIdentity().getDiscoveredOnLocalAddress());
+            }
             return new SendingSubscribe(getUpnpService(), subscription, activeStreamServers);
         } catch (RouterException e) {
             throw new ProtocolCreationException(
                     "Failed to obtain local stream servers (for event callback URL creation) from router", e);
+        }
+    }
+
+    /**
+     * @return The local address from which the operating system sends to the host of the given URL, that is the
+     *         address on which that host can reach us, or <code>null</code> if it can't be determined.
+     */
+    protected InetAddress getLocalAddressFacing(URL url) {
+        try (DatagramSocket socket = new DatagramSocket()) {
+            // Connecting a datagram socket sends nothing, it only selects the route and with it the local address. The
+            // port makes no difference, this is the one of the discard service.
+            socket.connect(new InetSocketAddress(url.getHost(), 9));
+            InetAddress localAddress = socket.getLocalAddress();
+            return localAddress == null || localAddress.isAnyLocalAddress() ? null : localAddress;
+        } catch (Exception e) {
+            logger.debug("Can't determine the local address facing: {}", url, e);
+            return null;
         }
     }
 
