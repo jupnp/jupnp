@@ -15,14 +15,11 @@
  */
 package org.jupnp.xml;
 
-import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.io.StringWriter;
-import java.net.URI;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.regex.Matcher;
@@ -99,7 +96,7 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
             try {
                 SchemaFactory schemaFactory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
 
-                schemaFactory.setResourceResolver(new CatalogResourceResolver(new HashMap<>() {
+                XmlParserSecurity.restrictExternalAccess(schemaFactory, new CatalogResourceResolver(new HashMap<>() {
                     {
                         put(DOM.XML_SCHEMA_NAMESPACE, XML_SCHEMA_RESOURCE);
                     }
@@ -123,26 +120,15 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
     protected abstract D createDOM(Document document);
 
     public DocumentBuilderFactory createFactory(boolean validating) throws ParserException {
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        DocumentBuilderFactory factory = XmlParserSecurity.newDocumentBuilderFactory();
 
         try {
 
-            // Yes, namespaces would be nice... because they make XML sooooo eXtensible!
-            factory.setNamespaceAware(true);
-
             if (validating) {
-
-                // Well this in theory works without validation but requires namespaces. We don't want
-                // namespaces when we are not validating because we get funny xmlns="" in output.
-                factory.setXIncludeAware(true);
-
-                // Whatever that does... we want it
-                factory.setFeature("http://apache.org/xml/features/xinclude/fixup-base-uris", false);
-                factory.setFeature("http://apache.org/xml/features/xinclude/fixup-language", false);
-
                 // Good idea to set a schema when you want to validate! Tell me, how does it work
                 // without a schema?!
                 factory.setSchema(getSchema());
+                XmlParserSecurity.restrictExternalAccess(factory);
 
                 // Oh, it's dynamic! Soooo dynamic! This is hilarious:
                 //
@@ -164,8 +150,22 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
     }
 
     public Transformer createTransformer(String method, int indent, boolean standalone) throws ParserException {
+        return createTransformer(method, indent, standalone, true);
+    }
+
+    private Transformer createTransformer(String method, int indent, boolean standalone, boolean parsesSource)
+            throws ParserException {
         try {
             TransformerFactory transFactory = TransformerFactory.newInstance();
+            try {
+                transFactory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            } catch (IllegalArgumentException e) {
+                // Android's and Xalan's factories do not know the restriction. Serializing an existing DOM does not
+                // need it because nothing is parsed, any other source must not be read without it.
+                if (parsesSource) {
+                    throw e;
+                }
+            }
 
             if (indent > 0) {
                 try {
@@ -307,6 +307,7 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
     public void validate(Source source) throws ParserException {
         try {
             Validator validator = getSchema().newValidator();
+            XmlParserSecurity.restrictExternalAccess(validator);
             validator.setErrorHandler(this);
             validator.validate(source);
         } catch (Exception e) {
@@ -378,7 +379,7 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
 
     public String print(Source source, int indent, boolean standalone) throws ParserException {
         try {
-            Transformer transformer = createTransformer("xml", indent, standalone);
+            Transformer transformer = createTransformer("xml", indent, standalone, !(source instanceof DOMSource));
             transformer.setOutputProperty(OutputKeys.ENCODING, "utf-8");
 
             StringWriter out = new StringWriter();
@@ -416,7 +417,7 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
         removeIgnorableWSNodes(dom.getDocumentElement());
 
         try {
-            Transformer transformer = createTransformer("html", indent, standalone);
+            Transformer transformer = createTransformer("html", indent, standalone, false);
 
             if (doctype) {
                 transformer.setOutputProperty(OutputKeys.DOCTYPE_PUBLIC, "-//W3C//DTD HTML 4.01 Transitional//EN");
@@ -492,17 +493,7 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
 
     @Override
     public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
-        // By default this builds an EntityResolver that _stays offline_.
-        // Damn you XML clowns, just because a URI looks like a URL does NOT mean you should fetch it!
-        InputSource is;
-        if (systemId.startsWith("file://")) {
-            is = new InputSource(new FileInputStream(new File(URI.create(systemId))));
-        } else {
-            is = new InputSource(new ByteArrayInputStream(new byte[0]));
-        }
-        is.setPublicId(publicId);
-        is.setSystemId(systemId);
-        return is;
+        return XmlParserSecurity.REJECT_EXTERNAL_ENTITIES.resolveEntity(publicId, systemId);
     }
 
     // ======================================= Utility Methods =============================================

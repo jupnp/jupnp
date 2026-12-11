@@ -18,6 +18,7 @@ package org.jupnp.resources;
 import static org.junit.jupiter.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
+import org.jupnp.binding.xml.DescriptorBindingException;
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.binding.xml.UDA10DeviceDescriptorBinderImpl;
 import org.jupnp.binding.xml.UDA10DeviceDescriptorBinderSAXImpl;
@@ -30,6 +31,12 @@ import org.jupnp.model.profile.RemoteClientInfo;
 import org.jupnp.util.io.IO;
 
 class UDA10DeviceDescriptorParsingTest {
+
+    // A DOCTYPE would let the parser load external DTDs and entities (XXE), no descriptor needs one
+    private static final String DESCRIPTOR_WITH_DOCTYPE = "<?xml version=\"1.0\"?>"
+            + "<!DOCTYPE root [<!ENTITY e \"Device\">]>" + "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
+            + "<device><deviceType>urn:schemas-upnp-org:device:MY-DEVICE-TYPE:1</deviceType>"
+            + "<friendlyName>My&e;</friendlyName><UDN>uuid:MY-DEVICE-123</UDN></device></root>";
 
     @Test
     void readUDA10DescriptorDOM() throws Exception {
@@ -53,6 +60,20 @@ class UDA10DeviceDescriptorParsingTest {
         SampleDeviceRoot.assertLocalResourcesMatch(
                 new MockUpnpService().getConfiguration().getNamespace().getResources(device));
         SampleDeviceRoot.assertMatch(device, SampleData.createRemoteDevice());
+    }
+
+    @Test
+    void rejectDescriptorWithDoctypeDOM() throws Exception {
+        DeviceDescriptorBinder binder = new UDA10DeviceDescriptorBinderImpl();
+        RemoteDevice device = new RemoteDevice(SampleData.createRemoteDeviceIdentity());
+        assertThrows(DescriptorBindingException.class, () -> binder.describe(device, DESCRIPTOR_WITH_DOCTYPE));
+    }
+
+    @Test
+    void rejectDescriptorWithDoctypeSAX() throws Exception {
+        DeviceDescriptorBinder binder = new UDA10DeviceDescriptorBinderSAXImpl();
+        RemoteDevice device = new RemoteDevice(SampleData.createRemoteDeviceIdentity());
+        assertThrows(DescriptorBindingException.class, () -> binder.describe(device, DESCRIPTOR_WITH_DOCTYPE));
     }
 
     @Test

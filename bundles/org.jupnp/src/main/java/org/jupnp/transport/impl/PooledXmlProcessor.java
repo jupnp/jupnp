@@ -23,6 +23,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.FactoryConfigurationError;
 import javax.xml.parsers.ParserConfigurationException;
 
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -58,8 +59,7 @@ public abstract class PooledXmlProcessor {
     }
 
     protected PooledXmlProcessor(int basePoolSize) {
-        documentBuilderFactory = DocumentBuilderFactory.newInstance();
-        documentBuilderFactory.setNamespaceAware(true);
+        documentBuilderFactory = XmlParserSecurity.newDocumentBuilderFactory();
         builderPool = new ConcurrentLinkedQueue<>();
 
         try {
@@ -147,6 +147,7 @@ public abstract class PooledXmlProcessor {
             }
 
             if (inputSource != null) {
+                builder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
                 return builder.parse(inputSource);
             }
 

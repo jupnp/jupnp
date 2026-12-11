@@ -21,6 +21,6 @@ import org.junit.platform.suite.api.SuiteDisplayName;
 
 @Suite
 @SuiteDisplayName("Resources")
-@SelectPackages("org.jupnp.resources")
+@SelectPackages({ "org.jupnp.resources", "org.jupnp.xml" })
 public class ResourcesSuite {
 }

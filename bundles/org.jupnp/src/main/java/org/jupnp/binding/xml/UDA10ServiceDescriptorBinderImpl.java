@@ -45,6 +45,7 @@ import org.jupnp.model.meta.StateVariableEventDetails;
 import org.jupnp.model.types.CustomDatatype;
 import org.jupnp.model.types.Datatype;
 import org.jupnp.util.SpecificationViolationReporter;
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -76,10 +77,10 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
         try {
             logger.trace("Populating service from XML descriptor: {}", undescribedService);
 
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
+            DocumentBuilderFactory factory = XmlParserSecurity.newDocumentBuilderFactory();
             DocumentBuilder documentBuilder = factory.newDocumentBuilder();
             documentBuilder.setErrorHandler(this);
+            documentBuilder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
 
             Document d = documentBuilder.parse(new InputSource(
                     // TODO: UPNP VIOLATION: Virgin Media Superhub sends trailing spaces/newlines after last XML

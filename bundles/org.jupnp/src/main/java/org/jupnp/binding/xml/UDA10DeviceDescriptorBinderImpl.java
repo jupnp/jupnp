@@ -50,6 +50,7 @@ import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
 import org.jupnp.util.MimeType;
 import org.jupnp.util.SpecificationViolationReporter;
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -91,8 +92,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
             // And by the way... try this with JAXB instead of manual DOM processing! And you thought it couldn't get
             // worse....
 
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
+            DocumentBuilderFactory factory = XmlParserSecurity.newDocumentBuilderFactory();
             try {
                 factory.setAttribute("http://apache.org/xml/properties/locale", Locale.ROOT);
             } catch (IllegalArgumentException e) {
@@ -101,6 +101,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
             }
             DocumentBuilder documentBuilder = factory.newDocumentBuilder();
             documentBuilder.setErrorHandler(this);
+            documentBuilder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
 
             Document d = documentBuilder.parse(new InputSource(
                     // TODO: UPNP VIOLATION: Virgin Media Superhub sends trailing spaces/newlines after last XML

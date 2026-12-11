@@ -76,6 +76,7 @@ public class SAXParser {
             } else {
                 xmlReader = XMLReaderFactory.createXMLReader();
             }
+            XmlParserSecurity.configure(xmlReader);
             xmlReader.setErrorHandler(getErrorHandler());
             return xmlReader;
         } catch (Exception e) {
@@ -86,7 +87,7 @@ public class SAXParser {
     protected Schema createSchema(Source[] schemaSources) {
         try {
             SchemaFactory schemaFactory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
-            schemaFactory.setResourceResolver(new CatalogResourceResolver(new HashMap<>() {
+            XmlParserSecurity.restrictExternalAccess(schemaFactory, new CatalogResourceResolver(new HashMap<>() {
                 {
                     put(XML_SCHEMA_NAMESPACE, XML_SCHEMA_RESOURCE);
                 }
