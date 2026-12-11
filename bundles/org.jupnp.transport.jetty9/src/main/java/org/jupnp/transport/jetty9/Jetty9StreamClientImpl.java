@@ -62,6 +62,8 @@ public class Jetty9StreamClientImpl extends AbstractStreamClient<Jetty9StreamCli
         this.configuration = configuration;
 
         httpClient = new HttpClient();
+        // Every request must stay at the destination checked by the UPnP protocol.
+        httpClient.setFollowRedirects(false);
 
         // These are some safety settings, we should never run into these timeouts as we
         // do our own expiration checking
@@ -128,12 +130,6 @@ public class Jetty9StreamClientImpl extends AbstractStreamClient<Jetty9StreamCli
                 request.content(createContentProvider(requestMessage));
                 break;
             default:
-        }
-
-        // GENA events must only be delivered to the callback URL that was validated when the
-        // subscription was accepted (see ReceivingSubscribe), a redirect must not move them elsewhere
-        if (upnpRequest.getMethod() == UpnpRequest.Method.NOTIFY) {
-            request.followRedirects(false);
         }
 
         // prepare default headers

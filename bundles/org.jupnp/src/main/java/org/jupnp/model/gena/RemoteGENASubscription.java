@@ -51,7 +51,7 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
     }
 
     public URL getEventSubscriptionURL() {
-        return getService().getDevice().normalizeURI(getService().getEventSubscriptionURI());
+        return getService().getDevice().normalizeServiceURI(getService().getEventSubscriptionURI());
     }
 
     public List<URL> getEventCallbackURLs(List<NetworkAddress> activeStreamServers, Namespace namespace) {

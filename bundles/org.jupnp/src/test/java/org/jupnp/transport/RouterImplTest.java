@@ -293,7 +293,7 @@ class RouterImplTest {
     }
 
     @Test
-    void wildcardReceiverAnswersUnicastSearchFromItsTargetAddress() throws Exception {
+    void receiverAnswersUnicastSearchFromItsTargetAddress() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
         NetworkInterface loopbackInterface = NetworkInterface.getByInetAddress(loopback);
         assumeTrue(loopbackInterface != null, "IPv4 loopback interface is required");
@@ -380,7 +380,12 @@ class RouterImplTest {
         };
         try {
             assertTrue(testRouter.enable());
-            receiver.init(multicastInterface, testRouter, addresses, configuration.getDatagramProcessor());
+            try {
+                receiver.init(loopbackInterface, testRouter, addresses, configuration.getDatagramProcessor());
+            } catch (InitializationException e) {
+                assumeTrue(false,
+                        "joining the multicast group on the loopback interface is required: " + e.getMessage());
+            }
             Thread worker = new Thread(receiver, "SSDP test receiver");
             worker.setDaemon(true);
             worker.start();
@@ -403,7 +408,7 @@ class RouterImplTest {
             byte[] requestBytes = search.getBytes(StandardCharsets.US_ASCII);
             client.send(new DatagramPacket(requestBytes, requestBytes.length, target, port));
             IncomingDatagramMessage<UpnpRequest> request = requests.poll(3, TimeUnit.SECONDS);
-            assertNotNull(request, "The wildcard SSDP receiver should receive the search");
+            assertNotNull(request, "The SSDP receiver should receive the search");
             assertEquals(target, request.getLocalAddress());
             IncomingSearchRequest searchRequest = new IncomingSearchRequest(request);
             assertTrue(searchRequest.isMANSSDPDiscover(), () -> searchRequest.getHeaders().toString());

@@ -34,6 +34,15 @@ public interface NetworkAddressFactory {
     String SYSTEM_PROPERTY_NET_ADDRESSES = "org.jupnp.network.useAddresses";
 
     /**
+     * @return Whether multicast reception must respect an explicitly configured network allowlist.
+     *         Implementations with additional allowlist settings should override this method.
+     */
+    default boolean hasNetworkAllowlist() {
+        return System.getProperty(SYSTEM_PROPERTY_NET_IFACES) != null
+                || System.getProperty(SYSTEM_PROPERTY_NET_ADDRESSES) != null;
+    }
+
+    /**
      * @return The UDP multicast group to join.
      */
     InetAddress getMulticastGroup();

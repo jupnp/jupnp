@@ -16,9 +16,11 @@
 package org.jupnp.protocol.sync;
 
 import java.net.InetAddress;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.concurrent.RejectedExecutionException;
 
 import org.jupnp.UpnpService;
@@ -87,7 +89,9 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
 
         /// UDA 2.0, section 4.1.1: ensure callback url is in private network range
         if (requestMessage.getCallbackURLs() != null) {
-            for (URL callbackUrl : requestMessage.getCallbackURLs()) {
+            ListIterator<URL> callbackUrls = requestMessage.getCallbackURLs().listIterator();
+            while (callbackUrls.hasNext()) {
+                URL callbackUrl = callbackUrls.next();
                 try {
                     InetAddress callbackAddress = InetAddress.getByName(callbackUrl.getHost());
                     if (!(callbackAddress.isLoopbackAddress() || callbackAddress.isLinkLocalAddress()
@@ -95,7 +99,11 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
                         logger.trace("Callback URL not on accepted address range: {}", getInputMessage());
                         return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
                     }
-                } catch (UnknownHostException e) {
+                    // Deliver events to the address that was checked, not to whatever the host name resolves
+                    // to when an event is sent later (DNS rebinding, or a name with several addresses)
+                    callbackUrls.set(new URL(callbackUrl.getProtocol(), callbackAddress.getHostAddress(),
+                            callbackUrl.getPort(), callbackUrl.getFile()));
+                } catch (UnknownHostException | MalformedURLException e) {
                     logger.trace("Unknown host for callback URL: {}", getInputMessage());
                     return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
                 }

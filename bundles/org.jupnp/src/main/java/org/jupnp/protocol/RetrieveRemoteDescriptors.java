@@ -305,9 +305,10 @@ public class RetrieveRemoteDescriptors implements Runnable {
 
         URL descriptorURL;
         try {
-            descriptorURL = service.getDevice().normalizeURI(service.getDescriptorURI());
+            descriptorURL = service.getDevice().normalizeServiceURI(service.getDescriptorURI());
         } catch (IllegalArgumentException e) {
-            logger.warn("Could not normalize service descriptor URL: {}", service.getDescriptorURI());
+            logger.warn("Could not normalize service descriptor URL: {}, {}", service.getDescriptorURI(),
+                    e.getMessage());
             return null;
         }
 

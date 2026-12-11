@@ -254,6 +254,7 @@ public abstract class SubscriptionCallback implements Runnable {
         try {
             protocol = getControlPoint().getProtocolFactory().createSendingSubscribe(remoteSubscription);
         } catch (ProtocolCreationException | IllegalArgumentException e) {
+            // The event subscription URL of the service is invalid or not on the device's host
             failed(subscription, null, e);
             return;
         }

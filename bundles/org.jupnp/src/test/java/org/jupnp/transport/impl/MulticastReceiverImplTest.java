@@ -15,38 +15,276 @@
  */
 package org.jupnp.transport.impl;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.net.BindException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
 import java.net.NetworkInterface;
+import java.net.SocketAddress;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
-import org.jupnp.model.Constants;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.jupnp.model.message.IncomingDatagramMessage;
+import org.jupnp.model.message.UpnpRequest;
+import org.jupnp.model.message.discovery.IncomingSearchRequest;
 import org.jupnp.transport.Router;
 import org.jupnp.transport.spi.InitializationException;
-import org.jupnp.transport.spi.NetworkAddressFactory;
 
-/**
- * Tests for {@link MulticastReceiverImpl}.
- */
 class MulticastReceiverImplTest {
 
-    static class TestMulticastReceiver extends MulticastReceiverImpl {
-        TestMulticastReceiver() throws Exception {
-            super(new MulticastReceiverConfigurationImpl(Constants.IPV4_UPNP_MULTICAST_GROUP, 0));
-        }
+    private static final String GROUP = "239.255.255.250";
+    private static final int USABLE_ADDRESS_MX = 2;
 
-        int getLocalPort() {
-            return socket.getLocalPort();
+    /**
+     * Without a usable address on the interface there is nothing but the group to bind to which respects the
+     * allowlist.
+     */
+    @Test
+    void allowlistWithoutUsableInterfaceAddressRequiresGroupBinding() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        NetworkAddressFactoryImpl addressFactory = addressFactory("configured-interface", loopbackInterface, null);
+        assertTrue(addressFactory.hasNetworkAllowlist());
+
+        MulticastReceiverConfigurationImpl configuration = new MulticastReceiverConfigurationImpl(GROUP, 0);
+        SocketException groupBindFailure = new SocketException("Multicast group binding unavailable");
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(configuration) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws SocketException {
+                if (address.getAddress().isMulticastAddress()) {
+                    throw groupBindFailure;
+                }
+                throw new AssertionError("Bind requested for: " + address);
+            }
+        };
+        receiver.networkAddressFactory = addressFactory;
+        receiver.multicastInterface = loopbackInterface;
+        receiver.multicastAddress = new InetSocketAddress(configuration.getGroup(), configuration.getPort());
+
+        assertSame(groupBindFailure, assertThrows(SocketException.class, receiver::createSocket));
+    }
+
+    /**
+     * A platform which can't bind a socket to a multicast address must not end up without any receiver, nor with a
+     * wildcard socket, when an allowlist is configured.
+     */
+    @Test
+    void allowlistFallsBackToInterfaceAddressWhenGroupBindingFails() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        NetworkAddressFactoryImpl addressFactory = addressFactory("configured-interface", loopbackInterface, loopback);
+        assertTrue(addressFactory.hasNetworkAllowlist());
+
+        MulticastReceiverConfigurationImpl configuration = new MulticastReceiverConfigurationImpl(GROUP, 0);
+        List<InetAddress> requested = new ArrayList<>();
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(configuration) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws IOException {
+                requested.add(address.getAddress());
+                if (address.getAddress().isMulticastAddress()) {
+                    throw new BindException("Multicast group binding unavailable");
+                }
+                return super.bindSocket(address);
+            }
+        };
+        receiver.networkAddressFactory = addressFactory;
+        receiver.multicastInterface = loopbackInterface;
+        receiver.multicastAddress = new InetSocketAddress(configuration.getGroup(), configuration.getPort());
+
+        try (MulticastSocket socket = receiver.createSocket()) {
+            assertEquals(Arrays.asList(configuration.getGroup(), loopback), requested);
+            assertEquals(loopback, socket.getLocalAddress());
         }
+    }
+
+    @Test
+    void addressReuseIsEnabledBeforeBinding() throws Exception {
+        List<String> calls = new ArrayList<>();
+        AtomicBoolean created = new AtomicBoolean();
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket createUnboundSocket() throws IOException {
+                MulticastSocket socket = new MulticastSocket((SocketAddress) null) {
+                    @Override
+                    public void setReuseAddress(boolean on) throws SocketException {
+                        // Ignore what the constructor of the socket does
+                        if (created.get()) {
+                            calls.add("reuse " + on + (isBound() ? " bound" : " unbound"));
+                        }
+                        super.setReuseAddress(on);
+                    }
+
+                    @Override
+                    public void bind(SocketAddress address) throws SocketException {
+                        if (created.get()) {
+                            calls.add("bind");
+                        }
+                        super.bind(address);
+                    }
+                };
+                created.set(true);
+                return socket;
+            }
+        };
+
+        try (MulticastSocket socket = receiver.bindSocket(new InetSocketAddress("127.0.0.1", 0))) {
+            assertEquals(Arrays.asList("reuse true unbound", "bind"), calls);
+            assertTrue(socket.isBound());
+        }
+    }
+
+    @Test
+    void socketIsClosedWhenBindingFails() throws Exception {
+        List<MulticastSocket> sockets = new ArrayList<>();
+        BindException bindFailure = new BindException("Address already in use");
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket createUnboundSocket() throws IOException {
+                MulticastSocket socket = new MulticastSocket((SocketAddress) null) {
+                    @Override
+                    public void bind(SocketAddress address) throws SocketException {
+                        if (!sockets.isEmpty()) {
+                            throw bindFailure;
+                        }
+                        super.bind(address);
+                    }
+                };
+                sockets.add(socket);
+                return socket;
+            }
+        };
+
+        assertSame(bindFailure,
+                assertThrows(BindException.class, () -> receiver.bindSocket(new InetSocketAddress("127.0.0.1", 0))));
+        assertEquals(1, sockets.size());
+        assertTrue(sockets.get(0).isClosed());
+    }
+
+    /**
+     * The socket bound to the group does not receive unicast searches. They have to be received on the usable
+     * addresses of the interface, and only on these.
+     */
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows can't bind a socket to a multicast address")
+    void groupReceiverReceivesUnicastSearchOnUsableInterfaceAddressOnly() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        NetworkAddressFactoryImpl addressFactory = addressFactory("configured-interface", loopbackInterface, loopback);
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0));
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, loopbackInterface, received, addressFactory);
+        MulticastSocket groupSocket = receiver.socket;
+        List<MulticastSocket> unicastSockets = new ArrayList<>(receiver.unicastSockets.values());
+        Thread worker = start(receiver);
+        try {
+            assertTrue(groupSocket.getLocalAddress().isMulticastAddress());
+            assertEquals(Collections.singletonList(loopback), new ArrayList<>(receiver.unicastSockets.keySet()));
+            assertEquals(loopback, unicastSockets.get(0).getLocalAddress());
+            assertEquals(groupSocket.getLocalPort(), unicastSockets.get(0).getLocalPort());
+
+            assertOnlyUsableAddressReceives(received, loopback, groupSocket.getLocalPort());
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, groupSocket, unicastSockets);
+        assertTrue(receiver.unicastSockets.isEmpty());
+    }
+
+    /**
+     * Same as above for a platform which can't bind a socket to a multicast address: the receiver bound to the
+     * address of its interface instead still receives the unicast searches sent to this address, and only these.
+     */
+    @Test
+    void allowlistFallbackReceiverReceivesUnicastSearchOnInterfaceAddressOnly() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        NetworkAddressFactoryImpl addressFactory = addressFactory("configured-interface", loopbackInterface, loopback);
+        MulticastReceiverImpl receiver = groupBindFailingReceiver();
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, loopbackInterface, received, addressFactory);
+        MulticastSocket socket = receiver.socket;
+        Thread worker = start(receiver);
+        try {
+            assertEquals(loopback, socket.getLocalAddress());
+            // The only usable address is covered by the main socket, a second socket would compete for its datagrams
+            assertTrue(receiver.unicastSockets.isEmpty());
+
+            assertOnlyUsableAddressReceives(received, loopback, socket.getLocalPort());
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, socket, Collections.emptyList());
+    }
+
+    /**
+     * Without an allowlist a platform which can't bind a socket to a multicast address keeps the wildcard socket. It
+     * receives the unicast searches for all addresses itself, a second socket would compete for its datagrams.
+     */
+    @Test
+    void wildcardFallbackReceiverReceivesUnicastSearchForOtherBoundAddress() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        InetAddress interfaceAddress = nonLoopbackAddress();
+        assumeTrue(interfaceAddress != null, "a second interface with IPv4 is required");
+        NetworkInterface networkInterface = NetworkInterface.getByInetAddress(interfaceAddress);
+        NetworkAddressFactoryImpl addressFactory = new NetworkAddressFactoryImpl() {
+            @Override
+            protected void discoverNetworkInterfaces() {
+                networkInterfaces.add(networkInterface);
+                networkInterfaces.add(loopbackInterface);
+            }
+
+            @Override
+            protected void discoverBindAddresses() {
+                bindAddresses.add(interfaceAddress);
+                bindAddresses.add(loopback);
+            }
+        };
+        assumeTrue(!addressFactory.hasNetworkAllowlist(), "no allowlist must be configured by system properties");
+        MulticastReceiverImpl receiver = groupBindFailingReceiver();
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, networkInterface, received, addressFactory);
+        MulticastSocket socket = receiver.socket;
+        Thread worker = start(receiver);
+        try {
+            assertTrue(socket.getLocalAddress().isAnyLocalAddress());
+            assertTrue(receiver.unicastSockets.isEmpty());
+
+            sendSearch(loopback, socket.getLocalPort(), USABLE_ADDRESS_MX);
+            IncomingDatagramMessage<UpnpRequest> search = received.poll(5, TimeUnit.SECONDS);
+            assertNotNull(search, "The wildcard SSDP receiver should receive the search");
+            assertEquals(loopback, search.getLocalAddress());
+            assertNull(received.poll(), "The search must be received only once");
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, socket, Collections.emptyList());
     }
 
     /**
@@ -55,6 +293,9 @@ class MulticastReceiverImplTest {
      */
     @Test
     void receivingLoopSurvivesErrorWhileHandlingDatagram() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        NetworkAddressFactoryImpl addressFactory = addressFactory("configured-interface", loopbackInterface, loopback);
         AtomicInteger received = new AtomicInteger();
         CountDownLatch secondDatagramReceived = new CountDownLatch(1);
         Router router = (Router) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { Router.class },
@@ -68,39 +309,153 @@ class MulticastReceiverImplTest {
                     return null;
                 });
 
-        InetAddress loopback = InetAddress.getLoopbackAddress();
-        NetworkAddressFactory networkAddressFactory = (NetworkAddressFactory) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[] { NetworkAddressFactory.class },
-                (proxy, method, args) -> "getLocalAddress".equals(method.getName()) ? loopback : null);
-        NetworkInterface loopbackInterface = NetworkInterface.getByInetAddress(loopback);
-        assumeTrue(loopbackInterface != null, "loopback interface required for this test");
-
-        TestMulticastReceiver multicastReceiver = new TestMulticastReceiver();
+        // Bound to the address of the interface, the main socket receives the unicast datagrams on every platform
+        MulticastReceiverImpl receiver = groupBindFailingReceiver();
         try {
-            multicastReceiver.init(loopbackInterface, router, networkAddressFactory, new DatagramProcessorImpl());
+            receiver.init(loopbackInterface, router, addressFactory, new DatagramProcessorImpl());
         } catch (InitializationException e) {
             assumeTrue(false, "multicast on the loopback interface required for this test: " + e.getMessage());
         }
-        Thread loop = new Thread(multicastReceiver, "multicast-receiver-test");
+        Thread loop = new Thread(receiver, "multicast-receiver-test");
         loop.setUncaughtExceptionHandler((thread, throwable) -> {
             // the assertion below reports the failure
         });
         loop.start();
 
-        // The receiver's socket is bound to the wildcard address, it gets unicast datagrams as well
-        try (DatagramSocket sender = new DatagramSocket()) {
-            byte[] search = "M-SEARCH * HTTP/1.1\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n"
-                    .getBytes(StandardCharsets.US_ASCII);
-            DatagramPacket packet = new DatagramPacket(search, search.length, loopback,
-                    multicastReceiver.getLocalPort());
-            sender.send(packet);
-            sender.send(packet);
+        try {
+            sendSearch(loopback, receiver.socket.getLocalPort(), USABLE_ADDRESS_MX);
+            sendSearch(loopback, receiver.socket.getLocalPort(), USABLE_ADDRESS_MX);
 
             assertTrue(secondDatagramReceived.await(5, TimeUnit.SECONDS),
                     "datagram after the failed one was not received");
         } finally {
-            multicastReceiver.stop();
+            receiver.stop();
             loop.join(5000);
         }
+    }
+
+    /**
+     * Sends a search to an address of another interface, which is not usable, and then one to the usable address. A
+     * socket receiving both receives them in this order.
+     */
+    private static void assertOnlyUsableAddressReceives(BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received,
+            InetAddress usableAddress, int port) throws Exception {
+        InetAddress otherAddress = nonLoopbackAddress();
+        if (otherAddress != null) {
+            sendSearch(otherAddress, port, USABLE_ADDRESS_MX + 1);
+        }
+        sendSearch(usableAddress, port, USABLE_ADDRESS_MX);
+
+        IncomingDatagramMessage<UpnpRequest> search = received.poll(5, TimeUnit.SECONDS);
+        assertNotNull(search, "The SSDP receiver should receive the search sent to its usable address");
+        assertEquals(UpnpRequest.Method.MSEARCH, search.getOperation().getMethod());
+        assertEquals(USABLE_ADDRESS_MX, new IncomingSearchRequest(search).getMX(),
+                "The search sent to the address of another interface must not be received");
+        assertEquals(usableAddress, search.getLocalAddress());
+        assertNull(received.poll(), "The search must be received only once");
+    }
+
+    private static void init(MulticastReceiverImpl receiver, NetworkInterface networkInterface,
+            BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received, NetworkAddressFactoryImpl addressFactory) {
+        try {
+            receiver.init(networkInterface, router(received), addressFactory, new DatagramProcessorImpl());
+        } catch (InitializationException e) {
+            assumeTrue(false,
+                    "joining the multicast group on " + networkInterface.getName() + " is required: " + e.getMessage());
+        }
+    }
+
+    private static void sendSearch(InetAddress target, int port, int mx) throws IOException {
+        try (DatagramSocket client = new DatagramSocket()) {
+            String search = "M-SEARCH * HTTP/1.1\r\nHOST: " + target.getHostAddress() + ":" + port
+                    + "\r\nMAN: \"ssdp:discover\"\r\nMX: " + mx + "\r\nST: upnp:rootdevice\r\n\r\n";
+            byte[] bytes = search.getBytes(StandardCharsets.US_ASCII);
+            client.send(new DatagramPacket(bytes, bytes.length, target, port));
+        }
+    }
+
+    private static void assertStopped(Thread worker, MulticastSocket socket, List<MulticastSocket> unicastSockets)
+            throws InterruptedException {
+        assertTrue(socket.isClosed());
+        for (MulticastSocket unicastSocket : unicastSockets) {
+            assertTrue(unicastSocket.isClosed());
+        }
+        worker.join(TimeUnit.SECONDS.toMillis(10));
+        assertFalse(worker.isAlive());
+    }
+
+    private static Thread start(MulticastReceiverImpl receiver) {
+        Thread worker = new Thread(receiver, "SSDP test receiver");
+        worker.setDaemon(true);
+        worker.start();
+        return worker;
+    }
+
+    private static MulticastReceiverImpl groupBindFailingReceiver() throws Exception {
+        return new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws IOException {
+                if (address.getAddress().isMulticastAddress()) {
+                    throw new BindException("Multicast group binding unavailable");
+                }
+                return super.bindSocket(address);
+            }
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Router router(BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received) {
+        return (Router) Proxy.newProxyInstance(MulticastReceiverImplTest.class.getClassLoader(),
+                new Class<?>[] { Router.class }, (proxy, method, args) -> {
+                    if ("received".equals(method.getName()) && args[0] instanceof IncomingDatagramMessage) {
+                        received.add((IncomingDatagramMessage<UpnpRequest>) args[0]);
+                    }
+                    return null;
+                });
+    }
+
+    /**
+     * @param interfaces The interface allowlist, or <code>null</code> for none.
+     * @param bindAddress The only usable address, or <code>null</code> for none.
+     */
+    private static NetworkAddressFactoryImpl addressFactory(String interfaces, NetworkInterface networkInterface,
+            InetAddress bindAddress) {
+        return new NetworkAddressFactoryImpl(0, 0, interfaces) {
+            @Override
+            protected boolean requiresNetworkInterface() {
+                return false;
+            }
+
+            @Override
+            protected void discoverNetworkInterfaces() {
+                networkInterfaces.add(networkInterface);
+            }
+
+            @Override
+            protected void discoverBindAddresses() {
+                if (bindAddress != null) {
+                    bindAddresses.add(bindAddress);
+                }
+            }
+        };
+    }
+
+    private static NetworkInterface loopbackInterface() throws Exception {
+        NetworkInterface networkInterface = NetworkInterface.getByInetAddress(InetAddress.getByName("127.0.0.1"));
+        assumeTrue(networkInterface != null, "IPv4 loopback interface is required");
+        return networkInterface;
+    }
+
+    private static InetAddress nonLoopbackAddress() throws SocketException {
+        for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            if (!networkInterface.isLoopback() && networkInterface.isUp() && networkInterface.supportsMulticast()) {
+                for (InetAddress address : Collections.list(networkInterface.getInetAddresses())) {
+                    if (address instanceof Inet4Address) {
+                        return address;
+                    }
+                }
+            }
+        }
+        return null;
     }
 }

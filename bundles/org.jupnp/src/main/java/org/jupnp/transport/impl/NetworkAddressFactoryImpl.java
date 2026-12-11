@@ -117,6 +117,11 @@ public class NetworkAddressFactoryImpl implements NetworkAddressFactory {
     }
 
     @Override
+    public boolean hasNetworkAllowlist() {
+        return !useInterfaces.isEmpty() || !useAddresses.isEmpty();
+    }
+
+    @Override
     public void logInterfaceInformation() {
         synchronized (networkInterfaces) {
             if (networkInterfaces.isEmpty()) {

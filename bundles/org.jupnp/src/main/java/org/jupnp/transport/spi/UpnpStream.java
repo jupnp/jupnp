@@ -15,12 +15,17 @@
  */
 package org.jupnp.transport.spi;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpResponse;
+import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.protocol.ProtocolCreationException;
 import org.jupnp.protocol.ProtocolFactory;
 import org.jupnp.protocol.ReceivingSync;
+import org.jupnp.util.URIUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,6 +48,11 @@ import org.slf4j.LoggerFactory;
 public abstract class UpnpStream implements Runnable {
 
     private final Logger logger = LoggerFactory.getLogger(UpnpStream.class);
+
+    /**
+     * A host, either a bracketed IPv6 literal or without colon, and an optional port.
+     */
+    private static final Pattern HOST_HEADER = Pattern.compile("(\\[[^\\]]+\\]|[^:\\[\\]]+)(:\\d{1,5})?");
 
     protected final ProtocolFactory protocolFactory;
     protected ReceivingSync syncProtocol;
@@ -70,6 +80,12 @@ public abstract class UpnpStream implements Runnable {
     public StreamResponseMessage process(StreamRequestMessage requestMsg) {
         logger.trace("Processing stream request message: {}", requestMsg);
 
+        if (!isHostHeaderAcceptable(requestMsg)) {
+            logger.warn("Rejecting stream request, HOST header is not an IP address: {}",
+                    requestMsg.getHeaders().getFirstHeader(UpnpHeader.Type.HOST.getHttpName()));
+            return new StreamResponseMessage(UpnpResponse.Status.BAD_REQUEST);
+        }
+
         try {
             // Try to get a protocol implementation that matches the request message
             syncProtocol = getProtocolFactory().createReceivingSync(requestMsg);
@@ -92,6 +108,32 @@ public abstract class UpnpStream implements Runnable {
         }
         logger.trace("Protocol returned response: {}", responseMsg);
         return responseMsg;
+    }
+
+    /**
+     * Checks that the request was addressed to this host and not to some other site.
+     * <p>
+     * Every URL jUPnP advertises is built from an interface address (see {@link org.jupnp.model.Location}),
+     * so UPnP peers always send an IP literal in the <code>HOST</code> header. A host name means the
+     * client was talking to some other site, e.g. a browser whose page was loaded from a name that has
+     * since been re-pointed at this host (DNS rebinding); such a request must not be served.
+     * </p>
+     * <p>
+     * A missing <code>HOST</code> header (HTTP/1.0) is left to the protocol implementations.
+     * </p>
+     *
+     * @param requestMsg The TCP (HTTP) stream request message.
+     * @return <code>true</code> if the request has no <code>HOST</code> header or if its value is an IP literal
+     *         (see {@link URIUtil#parseIPLiteral(String)}) or <code>localhost</code>, each with an optional port.
+     */
+    protected boolean isHostHeaderAcceptable(StreamRequestMessage requestMsg) {
+        String host = requestMsg.getHeaders().getFirstHeader(UpnpHeader.Type.HOST.getHttpName());
+        if (host == null) {
+            return true;
+        }
+        Matcher matcher = HOST_HEADER.matcher(host.trim());
+        return matcher.matches()
+                && ("localhost".equalsIgnoreCase(matcher.group(1)) || URIUtil.parseIPLiteral(matcher.group(1)) != null);
     }
 
     /**
