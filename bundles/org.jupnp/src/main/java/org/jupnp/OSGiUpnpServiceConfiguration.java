@@ -116,6 +116,7 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     protected ExecutorService mainExecutorService;
     protected ExecutorService asyncExecutorService;
     protected ExecutorService remoteExecutorService;
+    private volatile ExecutorService transportExecutorService;
 
     protected DatagramProcessor datagramProcessor;
     protected SOAPActionProcessor soapActionProcessor;
@@ -345,17 +346,17 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
 
     @Override
     public ExecutorService getMulticastReceiverExecutor() {
-        return getMainExecutorService();
+        return transportExecutorService;
     }
 
     @Override
     public ExecutorService getDatagramIOExecutor() {
-        return getMainExecutorService();
+        return transportExecutorService;
     }
 
     @Override
     public ExecutorService getStreamServerExecutorService() {
-        return getMainExecutorService();
+        return transportExecutorService;
     }
 
     @Override
@@ -429,7 +430,7 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
 
     @Override
     public Executor getRegistryMaintainerExecutor() {
-        return getMainExecutorService();
+        return transportExecutorService;
     }
 
     @Override
@@ -457,6 +458,9 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     }
 
     protected void shutdownExecutorServices() {
+        if (transportExecutorService != null) {
+            transportExecutorService.shutdownNow();
+        }
         if (mainExecutorService != null) {
             mainExecutorService.shutdownNow();
         }
@@ -505,6 +509,8 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     }
 
     protected void createExecutorServices() {
+        transportExecutorService = DefaultUpnpServiceConfiguration.newTransportExecutorService();
+
         // A pool size of -1 deactivates the limit, not the pool: the unlimited pools are created once here as well,
         // so that the getters hand out the same instance for every task and shutdownExecutorServices() stops them.
         if (mainThreadPool) {

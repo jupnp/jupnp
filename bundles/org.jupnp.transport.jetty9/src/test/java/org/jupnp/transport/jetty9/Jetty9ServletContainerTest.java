@@ -15,11 +15,14 @@
  */
 package org.jupnp.transport.jetty9;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+
+import javax.servlet.http.HttpServlet;
 
 import org.junit.jupiter.api.Test;
 
@@ -45,6 +48,36 @@ class Jetty9ServletContainerTest {
         // the port must be free again
         try (ServerSocket socket = new ServerSocket()) {
             socket.bind(new InetSocketAddress(loopback, port));
+        }
+    }
+
+    /**
+     * The stream servers call startIfNotRunning() from an executor. If that call only arrives after stopIfRunning(),
+     * it must not start the replacement server: nobody would stop it and no servlet could be registered on it.
+     */
+    @Test
+    void startIfNotRunningAfterStopIfRunningDoesNotStartEmptyServer() throws Exception {
+        Jetty9ServletContainer container = Jetty9ServletContainer.INSTANCE;
+        String loopback = InetAddress.getLoopbackAddress().getHostAddress();
+
+        try {
+            container.addConnector(loopback, 0);
+            container.registerServlet("", new HttpServlet() {
+            });
+            container.stopIfRunning();
+
+            // the late call of a stream server that has been stopped already
+            container.startIfNotRunning();
+            assertFalse(container.server.isRunning());
+
+            // the container is still usable
+            container.addConnector(loopback, 0);
+            container.registerServlet("", new HttpServlet() {
+            });
+            container.startIfNotRunning();
+            assertTrue(container.server.isStarted());
+        } finally {
+            container.stopIfRunning();
         }
     }
 }

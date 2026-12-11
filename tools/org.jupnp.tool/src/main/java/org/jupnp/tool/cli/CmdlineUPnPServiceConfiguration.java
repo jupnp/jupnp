@@ -103,27 +103,7 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     }
 
     @Override
-    public Executor getRegistryMaintainerExecutor() {
-        return getMainExecutorService();
-    }
-
-    @Override
     public Executor getRegistryListenerExecutor() {
-        return getMainExecutorService();
-    }
-
-    @Override
-    public ExecutorService getMulticastReceiverExecutor() {
-        return getMainExecutorService();
-    }
-
-    @Override
-    public ExecutorService getDatagramIOExecutor() {
-        return getMainExecutorService();
-    }
-
-    @Override
-    public ExecutorService getStreamServerExecutorService() {
         return getMainExecutorService();
     }
 
@@ -141,6 +121,7 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     public void shutdown() {
         LOGGER.debug("Shutting down executor services");
         shutdownExecutorServices();
+        restartTransportExecutorService();
 
         // create the executor again ready for reuse in case the runtime is started up again.
         createExecutorServices();

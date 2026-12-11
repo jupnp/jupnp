@@ -107,6 +107,13 @@ public class Jetty9ServletContainer implements ServletContainerAdapter {
 
     @Override
     public synchronized void startIfNotRunning() {
+        if (server.getConnectors().length == 0 || server.getHandler() == null) {
+            // Stream servers call this from an executor task, which might only run after stopIfRunning() has
+            // replaced the server. Starting that empty server would leave its threads running with nobody to stop
+            // them, and a started server doesn't accept the servlet of the next registerServlet() call.
+            logger.debug("Not starting Jetty server, it has no connector or no servlet");
+            return;
+        }
         if (!server.isStarted() && !server.isStarting()) {
             logger.info("Starting Jetty server... ");
             try {

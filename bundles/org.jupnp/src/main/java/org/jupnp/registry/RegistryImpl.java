@@ -715,10 +715,11 @@ public class RegistryImpl implements Registry {
                     remoteItemsLock.writeLock().unlock();
                 }
 
-                registryMaintainer = createRegistryMaintainer();
-                if (registryMaintainer != null) {
-                    getConfiguration().getRegistryMaintainerExecutor().execute(registryMaintainer);
+                RegistryMaintainer nextMaintainer = createRegistryMaintainer();
+                if (nextMaintainer != null) {
+                    getConfiguration().getRegistryMaintainerExecutor().execute(nextMaintainer);
                 }
+                registryMaintainer = nextMaintainer;
             }
         }
     }

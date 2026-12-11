@@ -42,7 +42,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -428,6 +432,97 @@ class RouterImplTest {
                 receivedOnAddress);
         return new OutgoingSearchResponseRootDevice(searchRequest,
                 new Location(new NetworkAddress(receivedOnAddress, 8080), "/desc"), localDevice);
+    }
+
+    /**
+     * The default executor also runs a task for each message received from a peer and discards tasks while it is
+     * saturated. The transports must be started nevertheless when the router is enabled in that situation, nobody
+     * would start them later.
+     */
+    @Test
+    void transportsAreStartedWhileDefaultExecutorIsSaturated() throws Exception {
+        CountDownLatch transportsRunning = new CountDownLatch(3);
+        CountDownLatch releaseDefaultExecutor = new CountDownLatch(1);
+        InvocationHandler transport = (proxy, method, args) -> {
+            if ("run".equals(method.getName())) {
+                transportsRunning.countDown();
+            }
+            return null;
+        };
+        TestConfiguration configuration = new TestConfiguration(loopbackInterface(), new AtomicInteger()) {
+            @Override
+            protected ExecutorService createDefaultExecutorService() {
+                // Like the default, but saturated by a single task
+                return new ThreadPoolExecutor(1, 1, 10L, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                        new ThreadPoolExecutor.DiscardPolicy());
+            }
+
+            @Override
+            public MulticastReceiver createMulticastReceiver(NetworkAddressFactory networkAddressFactory) {
+                return proxy(MulticastReceiver.class, transport);
+            }
+
+            @Override
+            public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
+                return proxy(StreamServer.class, transport);
+            }
+
+            @Override
+            public DatagramIO createDatagramIO(NetworkAddressFactory networkAddressFactory) {
+                return proxy(DatagramIO.class, transport);
+            }
+
+            @Override
+            public StreamClient createStreamClient() {
+                return proxy(StreamClient.class, (proxy, method, args) -> null);
+            }
+        };
+        try {
+            configuration.getAsyncProtocolExecutor().execute(() -> {
+                try {
+                    releaseDefaultExecutor.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+
+            RouterImpl router = new RouterImpl(configuration, null);
+            assertTrue(router.enable());
+            assertTrue(transportsRunning.await(5, TimeUnit.SECONDS),
+                    "multicast receiver, stream server and datagram I/O must have been started");
+
+            assertTrue(router.disable());
+        } finally {
+            releaseDefaultExecutor.countDown();
+            configuration.shutdown();
+        }
+    }
+
+    /**
+     * A router can't be enabled if an executor doesn't accept its transports, e.g. after the configuration has been
+     * shut down. It must say so and stop the transports it has initialized.
+     */
+    @Test
+    void enableFailsAndStopsTransportsIfExecutorRejectsThem() throws Exception {
+        AtomicInteger receiverStops = new AtomicInteger();
+        TestConfiguration configuration = new TestConfiguration(loopbackInterface(), receiverStops) {
+            @Override
+            public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
+                return proxy(StreamServer.class, (proxy, method, args) -> null);
+            }
+
+            @Override
+            public StreamClient createStreamClient() {
+                return proxy(StreamClient.class, (proxy, method, args) -> null);
+            }
+        };
+        configuration.shutdown();
+
+        RouterImpl router = new RouterImpl(configuration, null);
+
+        assertFalse(router.enable());
+        assertFalse(router.isEnabled());
+        assertEquals(1, receiverStops.get());
     }
 
     private static NetworkInterface loopbackInterface() throws SocketException {

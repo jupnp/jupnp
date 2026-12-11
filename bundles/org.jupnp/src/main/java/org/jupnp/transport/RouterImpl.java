@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -140,6 +141,10 @@ public class RouterImpl implements Router {
                     return true;
                 } catch (InitializationException e) {
                     handleStartFailure(e);
+                } catch (RejectedExecutionException e) {
+                    // A transport that its executor didn't accept is never started, the router must not claim
+                    // to be enabled without it
+                    handleStartFailure(new InitializationException("Could not start transports", e));
                 } finally {
                     if (!enabled) {
                         // transports started before any failure would otherwise keep running, as disable() only

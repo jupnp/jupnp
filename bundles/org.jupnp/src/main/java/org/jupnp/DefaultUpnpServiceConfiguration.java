@@ -16,10 +16,12 @@
 package org.jupnp;
 
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -79,6 +81,10 @@ import org.slf4j.LoggerFactory;
  * grow (and shrink) as needed - or restricted by your JVM.
  * </p>
  * <p>
+ * The transports of the router are started on a separate <code>Executor</code>, see
+ * {@link #createTransportExecutorService()}.
+ * </p>
+ * <p>
  * The default {@link org.jupnp.model.Namespace} is configured without any
  * base path or prefix.
  * </p>
@@ -107,6 +113,7 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
     private final int multicastResponsePort;
 
     private final ExecutorService defaultExecutorService;
+    private volatile ExecutorService transportExecutorService;
 
     private final DatagramProcessor datagramProcessor;
     private final SOAPActionProcessor soapActionProcessor;
@@ -150,6 +157,7 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
         this.multicastResponsePort = multicastResponsePort;
 
         defaultExecutorService = createDefaultExecutorService();
+        transportExecutorService = createTransportExecutorService();
 
         datagramProcessor = createDatagramProcessor();
         soapActionProcessor = createSOAPActionProcessor();
@@ -223,17 +231,17 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
 
     @Override
     public ExecutorService getMulticastReceiverExecutor() {
-        return getDefaultExecutorService();
+        return getTransportExecutorService();
     }
 
     @Override
     public ExecutorService getDatagramIOExecutor() {
-        return getDefaultExecutorService();
+        return getTransportExecutorService();
     }
 
     @Override
     public ExecutorService getStreamServerExecutorService() {
-        return getDefaultExecutorService();
+        return getTransportExecutorService();
     }
 
     @Override
@@ -317,7 +325,7 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
 
     @Override
     public Executor getRegistryMaintainerExecutor() {
-        return getDefaultExecutorService();
+        return getTransportExecutorService();
     }
 
     @Override
@@ -339,6 +347,7 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
     public void shutdown() {
         logger.trace("Shutting down default executor service");
         getDefaultExecutorService().shutdownNow();
+        getTransportExecutorService().shutdownNow();
     }
 
     protected NetworkAddressFactory createNetworkAddressFactory(int streamListenPort, int multicastResponsePort) {
@@ -377,6 +386,35 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
         return new JUPnPExecutor();
     }
 
+    protected ExecutorService getTransportExecutorService() {
+        return transportExecutorService;
+    }
+
+    /**
+     * The executor of the receive loops and start tasks of the transports, which are submitted whenever the router is
+     * enabled.
+     * <p>
+     * These tasks must not share the default executor service: it also runs a task for each message received from a
+     * peer, and queues or even discards new tasks while peers keep it busy. A transport that is not started is not
+     * started later either, so the router would not receive anything until it is enabled again. The number of
+     * transports is given by the network interfaces and addresses of the host, hence this executor needs neither a
+     * queue nor a limit.
+     * </p>
+     */
+    protected ExecutorService createTransportExecutorService() {
+        return newTransportExecutorService();
+    }
+
+    protected final void restartTransportExecutorService() {
+        transportExecutorService.shutdownNow();
+        transportExecutorService = createTransportExecutorService();
+    }
+
+    static ExecutorService newTransportExecutorService() {
+        return new JUPnPExecutor(0, Integer.MAX_VALUE, new SynchronousQueue<>(),
+                new JUPnPThreadFactory("jupnp-transport-"), new ThreadPoolExecutor.AbortPolicy());
+    }
+
     public static class JUPnPExecutor extends ThreadPoolExecutor {
 
         public JUPnPExecutor() {
@@ -396,9 +434,14 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
         }
 
         public JUPnPExecutor(ThreadFactory threadFactory, RejectedExecutionHandler rejectedHandler) {
+            this(CORE_THREAD_POOL_SIZE, THREAD_POOL_SIZE, new ArrayBlockingQueue<>(THREAD_QUEUE_SIZE), threadFactory,
+                    rejectedHandler);
+        }
+
+        public JUPnPExecutor(int corePoolSize, int maximumPoolSize, BlockingQueue<Runnable> workQueue,
+                ThreadFactory threadFactory, RejectedExecutionHandler rejectedHandler) {
             // This is the same as Executors.newCachedThreadPool
-            super(CORE_THREAD_POOL_SIZE, THREAD_POOL_SIZE, 10L, TimeUnit.SECONDS,
-                    new ArrayBlockingQueue<>(THREAD_QUEUE_SIZE), threadFactory, rejectedHandler);
+            super(corePoolSize, maximumPoolSize, 10L, TimeUnit.SECONDS, workQueue, threadFactory, rejectedHandler);
             allowCoreThreadTimeOut(THREAD_POOL_CORE_TIMEOUT);
         }
 
@@ -438,10 +481,15 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
 
         protected final ThreadGroup group;
         protected final AtomicInteger threadNumber = new AtomicInteger(1);
-        protected final String namePrefix = "jupnp-";
+        protected final String namePrefix;
 
         public JUPnPThreadFactory() {
+            this("jupnp-");
+        }
+
+        public JUPnPThreadFactory(String namePrefix) {
             group = Thread.currentThread().getThreadGroup();
+            this.namePrefix = namePrefix;
         }
 
         @Override

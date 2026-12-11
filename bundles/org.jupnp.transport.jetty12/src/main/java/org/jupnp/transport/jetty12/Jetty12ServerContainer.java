@@ -87,6 +87,13 @@ public class Jetty12ServerContainer {
     }
 
     public synchronized void startIfNotRunning() {
+        if (server.getConnectors().length == 0) {
+            // Stream servers call this from an executor task, which might only run after stopIfRunning() has
+            // replaced the server. Starting that empty server would leave its threads running with nobody to stop
+            // them, and a started server doesn't accept the handler of the next addConnector() call.
+            logger.debug("Not starting Jetty server, it has no connector");
+            return;
+        }
         if (!server.isStarted() && !server.isStarting()) {
             logger.info("Starting Jetty server...");
             try {

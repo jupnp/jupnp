@@ -15,15 +15,12 @@
  */
 package org.jupnp.transport.impl;
 
-import java.net.DatagramPacket;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
-import java.net.SocketException;
 
-import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.message.IncomingDatagramMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.discovery.IncomingSearchRequest;
@@ -78,6 +75,7 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
         this.multicastInterface = networkInterface;
 
         try {
+            DatagramReceiveLoop.checkSize(getConfiguration().getMaxDatagramBytes());
 
             logger.debug("Creating wildcard socket (for receiving multicast datagrams) on port: {}",
                     configuration.getPort());
@@ -116,41 +114,17 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
     public void run() {
 
         logger.debug("Entering blocking receiving loop, listening for UDP datagrams on: {}", socket.getLocalAddress());
-        while (true) {
+        DatagramReceiveLoop.receive(socket, () -> getConfiguration().getMaxDatagramBytes(), datagram -> {
+            InetAddress receivedOnLocalAddress = networkAddressFactory.getLocalAddress(multicastInterface,
+                    multicastAddress.getAddress() instanceof Inet6Address, datagram.getAddress());
 
-            try {
-                byte[] buf = new byte[getConfiguration().getMaxDatagramBytes()];
-                DatagramPacket datagram = new DatagramPacket(buf, buf.length);
+            logger.debug("UDP datagram received from: {}:{} on local interface: {} and address: {}",
+                    datagram.getAddress().getHostAddress(), datagram.getPort(), multicastInterface.getDisplayName(),
+                    receivedOnLocalAddress.getHostAddress());
 
-                socket.receive(datagram);
-
-                InetAddress receivedOnLocalAddress = networkAddressFactory.getLocalAddress(multicastInterface,
-                        multicastAddress.getAddress() instanceof Inet6Address, datagram.getAddress());
-
-                logger.debug("UDP datagram received from: {}:{} on local interface: {} and address: {}",
-                        datagram.getAddress().getHostAddress(), datagram.getPort(), multicastInterface.getDisplayName(),
-                        receivedOnLocalAddress.getHostAddress());
-
-                IncomingDatagramMessage<?> message = datagramProcessor.read(receivedOnLocalAddress, datagram);
-                router.received(selectSearchAddress(message));
-
-            } catch (SocketException e) {
-                logger.debug("Socket closed");
-                break;
-            } catch (UnsupportedDataException e) {
-                logger.info("Could not read datagram: {}", e.getMessage());
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
-        try {
-            if (!socket.isClosed()) {
-                logger.debug("Closing multicast socket");
-                socket.close();
-            }
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+            IncomingDatagramMessage<?> message = datagramProcessor.read(receivedOnLocalAddress, datagram);
+            router.received(selectSearchAddress(message));
+        }, logger);
     }
 
     @SuppressWarnings("unchecked")

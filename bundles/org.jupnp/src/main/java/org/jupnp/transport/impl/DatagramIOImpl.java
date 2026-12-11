@@ -26,7 +26,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.message.OutgoingDatagramMessage;
 import org.jupnp.model.message.discovery.OutgoingNotificationRequest;
 import org.jupnp.model.types.NotificationSubtype;
@@ -96,6 +95,7 @@ public class DatagramIOImpl implements DatagramIO<DatagramIOConfigurationImpl> {
         this.datagramProcessor = datagramProcessor;
 
         try {
+            DatagramReceiveLoop.checkSize(getConfiguration().getMaxDatagramBytes());
 
             // TODO: UPNP VIOLATION: The spec does not prohibit using the 1900 port here again, however, the
             // Netgear ReadyNAS miniDLNA implementation will no longer answer if it has to send search response
@@ -146,36 +146,11 @@ public class DatagramIOImpl implements DatagramIO<DatagramIOConfigurationImpl> {
         logger.debug("Entering blocking receiving loop, listening for UDP datagrams on: {}:{}",
                 socket.getLocalAddress(), socket.getPort());
 
-        while (true) {
-
-            try {
-                byte[] buf = new byte[getConfiguration().getMaxDatagramBytes()];
-                DatagramPacket datagram = new DatagramPacket(buf, buf.length);
-
-                socket.receive(datagram);
-
-                logger.debug("UDP datagram received from: {}:{} on: {}", datagram.getAddress().getHostAddress(),
-                        datagram.getPort(), localAddress);
-
-                router.received(datagramProcessor.read(localAddress.getAddress(), datagram));
-
-            } catch (SocketException e) {
-                logger.debug("Socket closed");
-                break;
-            } catch (UnsupportedDataException e) {
-                logger.info("Could not read datagram: {}", e.getMessage());
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }
-        try {
-            if (!socket.isClosed()) {
-                logger.debug("Closing unicast socket");
-                socket.close();
-            }
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        DatagramReceiveLoop.receive(socket, () -> getConfiguration().getMaxDatagramBytes(), datagram -> {
+            logger.debug("UDP datagram received from: {}:{} on: {}", datagram.getAddress().getHostAddress(),
+                    datagram.getPort(), localAddress);
+            router.received(datagramProcessor.read(localAddress.getAddress(), datagram));
+        }, logger);
     }
 
     private DatagramPacket departurePacket;
