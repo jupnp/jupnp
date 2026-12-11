@@ -38,7 +38,8 @@ import org.jupnp.util.URIUtil;
  *
  * @author Christian Bauer
  */
-public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, RemoteService> {
+public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, RemoteService>
+        implements Comparable<RemoteDevice> {
 
     private volatile DescriptorRetry descriptorRetry;
     private Object registration = new Object();
@@ -295,5 +296,19 @@ public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, Rem
     @Override
     public RemoteDevice findDevice(UDN udn) {
         return find(udn, this);
+    }
+
+    /**
+     * Orders remote devices by their UDN, consistent with {@link #equals(Object)}.
+     * <p>
+     * The UDN, and with it the {@link #hashCode()}, is chosen by the remote device. Hash-based collections use this
+     * ordering for devices with the same hash code, so that adding or finding a device does not have to compare it
+     * with every other device that was given a colliding UDN.
+     * </p>
+     */
+    @Override
+    public int compareTo(RemoteDevice other) {
+        return getIdentity().getUdn().getIdentifierString()
+                .compareTo(other.getIdentity().getUdn().getIdentifierString());
     }
 }

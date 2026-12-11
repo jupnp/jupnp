@@ -249,29 +249,38 @@ public abstract class Device<DI extends DeviceIdentity, D extends Device, S exte
 
     protected Collection<D> findEmbeddedDevices(D current) {
         Collection<D> devices = new HashSet<>();
+        findEmbeddedDevices(current, devices);
+        return devices;
+    }
+
+    // Collects into one set for the whole walk, instead of copying a new set at every level of nesting
+    private void findEmbeddedDevices(D current, Collection<D> devices) {
         if (!current.isRoot()) {
             devices.add(current);
         }
         if (current.hasEmbeddedDevices()) {
             for (D embeddedDevice : (D[]) current.getEmbeddedDevices()) {
-                devices.addAll(findEmbeddedDevices(embeddedDevice));
+                findEmbeddedDevices(embeddedDevice, devices);
             }
         }
-        return devices;
     }
 
     protected Collection<D> find(DeviceType deviceType, D current) {
         Collection<D> devices = new HashSet<>();
+        find(deviceType, current, devices);
+        return devices;
+    }
+
+    private void find(DeviceType deviceType, D current, Collection<D> devices) {
         // Type might be null if we just discovered the device and it hasn't yet been hydrated
         if (current.getType() != null && current.getType().implementsVersion(deviceType)) {
             devices.add(current);
         }
         if (current.hasEmbeddedDevices()) {
             for (D embeddedDevice : (D[]) current.getEmbeddedDevices()) {
-                devices.addAll(find(deviceType, embeddedDevice));
+                find(deviceType, embeddedDevice, devices);
             }
         }
-        return devices;
     }
 
     protected Collection<D> find(ServiceType serviceType, D current) {

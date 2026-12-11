@@ -28,6 +28,7 @@ import org.jupnp.model.DiscoveryOptions;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.meta.LocalDevice;
+import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.resource.Resource;
 import org.jupnp.model.types.UDN;
 import org.jupnp.protocol.SendingAsync;
@@ -82,9 +83,17 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
         // Always set/override the options, even if we don't end up adding the device
         setDiscoveryOptions(localDevice.getIdentity().getUdn(), options);
 
-        if (registry.getDevice(localDevice.getIdentity().getUdn(), false) != null) {
+        if (registry.getLocalDevice(localDevice.getIdentity().getUdn(), false) != null) {
             logger.trace("Ignoring addition, device already registered: {}", localDevice);
             return;
+        }
+
+        // A local device always wins over a remote device that claims the same UDN (see RemoteItems#update()),
+        // the remote device is untrusted network input and must not prevent registration of a local device
+        RemoteDevice remoteDevice = registry.getRemoteDevice(localDevice.getIdentity().getUdn(), false);
+        if (remoteDevice != null) {
+            logger.warn("Removing remote device {} which claims the UDN of local device {}", remoteDevice, localDevice);
+            registry.removeDevice(remoteDevice.getRoot());
         }
 
         logger.trace("Adding local device to registry: {}", localDevice);
@@ -107,7 +116,7 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
         RegistryItem<UDN, LocalDevice> localItem = new RegistryItem<>(localDevice.getIdentity().getUdn(), localDevice,
                 localDevice.getIdentity().getMaxAgeSeconds());
 
-        getDeviceItems().add(localItem);
+        addDeviceItem(localItem);
         logger.trace("Registered local device: {}", localItem);
 
         if (isByeByeBeforeFirstAlive(localItem.getKey())) {
@@ -146,7 +155,7 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
             logger.trace("Removing local device from registry: {}", localDevice);
 
             setDiscoveryOptions(localDevice.getIdentity().getUdn(), null);
-            getDeviceItems().remove(new RegistryItem<>(localDevice.getIdentity().getUdn()));
+            removeDeviceItem(localDevice.getIdentity().getUdn());
 
             for (Resource deviceResource : getResources(localDevice)) {
                 if (registry.removeResource(deviceResource)) {
@@ -205,7 +214,7 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
     /* ############################################################################################################ */
 
     public void advertiseLocalDevices() {
-        for (RegistryItem<UDN, LocalDevice> localItem : deviceItems) {
+        for (RegistryItem<UDN, LocalDevice> localItem : getDeviceItems()) {
             if (isAdvertised(localItem.getKey())) {
                 advertiseAlive(localItem.getItem());
             }

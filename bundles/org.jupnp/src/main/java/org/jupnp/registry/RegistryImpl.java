@@ -21,7 +21,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +44,13 @@ import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
 import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.meta.Service;
+import org.jupnp.model.resource.DeviceDescriptorResource;
+import org.jupnp.model.resource.IconResource;
 import org.jupnp.model.resource.Resource;
+import org.jupnp.model.resource.ServiceControlResource;
+import org.jupnp.model.resource.ServiceDescriptorResource;
+import org.jupnp.model.resource.ServiceEventCallbackResource;
+import org.jupnp.model.resource.ServiceEventSubscriptionResource;
 import org.jupnp.model.types.DeviceType;
 import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
@@ -118,8 +123,19 @@ public class RegistryImpl implements Registry {
     // #################################################################################################
 
     protected final Set<RegistryListener> registryListeners = new CopyOnWriteArraySet<>();
-    protected final Set<RegistryItem<URI, Resource>> resourceItems = Collections
-            .newSetFromMap(new ConcurrentHashMap<>());
+
+    // Whether resources of this class might match other paths than their own. jUPnP's own resource classes do not
+    // override Resource#matches(URI), the registry finds them by their path. Any other class, a subclass of one of
+    // these included, can override it, so the registry asks each of its resources. Compares the classes, and does not
+    // look up the method by name: R8 can rename or remove it when it shrinks an Android app.
+    private static boolean hasCustomResourceMatch(Class<?> type) {
+        return type != Resource.class && type != DeviceDescriptorResource.class && type != IconResource.class
+                && type != ServiceControlResource.class && type != ServiceDescriptorResource.class
+                && type != ServiceEventCallbackResource.class && type != ServiceEventSubscriptionResource.class;
+    }
+
+    protected final Map<URI, RegistryItem<URI, Resource>> resourceItems = new ConcurrentHashMap<>();
+    private final Set<URI> customResourcePaths = ConcurrentHashMap.newKeySet();
     protected final List<Runnable> pendingExecutions = new LinkedList<>();
 
     // in the methods that acquire both locks at the same time always acquire remoteItemsLock first
@@ -199,7 +215,8 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void addDevice(LocalDevice localDevice) {
-        remoteItemsLock.readLock().lock();
+        // Write lock, a remote device claiming the UDN of the local device is removed
+        remoteItemsLock.writeLock().lock();
         try {
             localItemsLock.writeLock().lock();
             try {
@@ -208,13 +225,14 @@ public class RegistryImpl implements Registry {
                 localItemsLock.writeLock().unlock();
             }
         } finally {
-            remoteItemsLock.readLock().unlock();
+            remoteItemsLock.writeLock().unlock();
         }
     }
 
     @Override
     public void addDevice(LocalDevice localDevice, DiscoveryOptions options) {
-        remoteItemsLock.readLock().lock();
+        // Write lock, a remote device claiming the UDN of the local device is removed
+        remoteItemsLock.writeLock().lock();
         try {
             localItemsLock.writeLock().lock();
             try {
@@ -223,7 +241,7 @@ public class RegistryImpl implements Registry {
                 localItemsLock.writeLock().unlock();
             }
         } finally {
-            remoteItemsLock.readLock().unlock();
+            remoteItemsLock.writeLock().unlock();
         }
     }
 
@@ -468,13 +486,11 @@ public class RegistryImpl implements Registry {
             throw new IllegalArgumentException("Resource URI can not be absolute, only path and query:" + pathQuery);
         }
 
-        // Note: Uses field access on resourceItems for performance reasons
+        // Note: Looks up resourceItems by key for performance reasons, remote devices register a resource per service
 
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
-            Resource resource = resourceItem.getItem();
-            if (resource.matches(pathQuery)) {
-                return resource;
-            }
+        Resource resource = findMatchingResource(pathQuery);
+        if (resource != null) {
+            return resource;
         }
 
         // TODO: UPNP VIOLATION: Fuppes on my ReadyNAS thinks it's a cool idea to add a slash at the end of the callback
@@ -483,15 +499,24 @@ public class RegistryImpl implements Registry {
         if (pathQuery.getPath().endsWith("/")) {
             URI pathQueryWithoutSlash = URI
                     .create(pathQuery.toString().substring(0, pathQuery.toString().length() - 1));
+            return findMatchingResource(pathQueryWithoutSlash);
+        }
+        return null;
+    }
 
-            for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
-                Resource resource = resourceItem.getItem();
-                if (resource.matches(pathQueryWithoutSlash)) {
-                    return resource;
-                }
-            }
+    private Resource findMatchingResource(URI pathQuery) {
+        RegistryItem<URI, Resource> exact = resourceItems.get(pathQuery);
+        if (exact != null && exact.getItem().matches(pathQuery)) {
+            return exact.getItem();
         }
 
+        // Only explicitly registered custom resource classes can choose to match an alias.
+        for (URI path : customResourcePaths) {
+            RegistryItem<URI, Resource> candidate = resourceItems.get(path);
+            if (candidate != null && candidate != exact && candidate.getItem().matches(pathQuery)) {
+                return candidate.getItem();
+            }
+        }
         return null;
     }
 
@@ -508,7 +533,7 @@ public class RegistryImpl implements Registry {
     public Collection<Resource> getResources() {
         Collection<Resource> s = new HashSet<>(resourceItems.size());
 
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+        for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
             s.add(resourceItem.getItem());
         }
         return s;
@@ -517,7 +542,7 @@ public class RegistryImpl implements Registry {
     @Override
     public <T extends Resource> Collection<T> getResources(Class<T> resourceType) {
         Collection<T> s = new HashSet<>(resourceItems.size());
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+        for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
             if (resourceType.isAssignableFrom(resourceItem.getItem().getClass())) {
                 s.add((T) resourceItem.getItem());
             }
@@ -532,15 +557,26 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void addResource(Resource resource, int maxAgeSeconds) {
-        RegistryItem resourceItem = new RegistryItem(resource.getPathQuery(), resource, maxAgeSeconds);
-
-        resourceItems.remove(resourceItem);
-        resourceItems.add(resourceItem);
+        URI path = resource.getPathQuery();
+        RegistryItem<URI, Resource> item = new RegistryItem<>(path, resource, maxAgeSeconds);
+        boolean customMatcher = hasCustomResourceMatch(resource.getClass());
+        synchronized (resourceItems) {
+            resourceItems.put(path, item);
+            if (customMatcher) {
+                customResourcePaths.add(path);
+            } else {
+                customResourcePaths.remove(path);
+            }
+        }
     }
 
     @Override
     public boolean removeResource(Resource resource) {
-        return resourceItems.remove(new RegistryItem<>(resource.getPathQuery()));
+        synchronized (resourceItems) {
+            URI path = resource.getPathQuery();
+            customResourcePaths.remove(path);
+            return resourceItems.remove(path) != null;
+        }
     }
 
     // #################################################################################################
@@ -718,7 +754,7 @@ public class RegistryImpl implements Registry {
             listener.beforeShutdown(this);
         }
 
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+        for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
             resourceItem.getItem().shutdown();
         }
 
@@ -810,18 +846,21 @@ public class RegistryImpl implements Registry {
         logger.trace("Maintaining registry...");
 
         // Remove expired resources
-        Iterator<RegistryItem<URI, Resource>> it = resourceItems.iterator();
-        while (it.hasNext()) {
-            RegistryItem<URI, Resource> item = it.next();
+        for (RegistryItem<URI, Resource> item : resourceItems.values()) {
             if (item.getExpirationDetails().hasExpired()) {
-                logger.trace("Removing expired resource: {}", item);
-                it.remove();
+                synchronized (resourceItems) {
+                    if (resourceItems.get(item.getKey()) == item) {
+                        logger.trace("Removing expired resource: {}", item);
+                        resourceItems.remove(item.getKey());
+                        customResourcePaths.remove(item.getKey());
+                    }
+                }
             }
         }
 
         // Let each resource do its own maintenance
         synchronized (pendingExecutions) {
-            for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+            for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
                 resourceItem.getItem().maintain(pendingExecutions, resourceItem.getExpirationDetails());
             }
         }
@@ -898,7 +937,7 @@ public class RegistryImpl implements Registry {
             logger.trace(
                     "====================================  RESOURCES  ================================================");
 
-            for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+            for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
                 logger.trace(resourceItem.toString());
             }
 

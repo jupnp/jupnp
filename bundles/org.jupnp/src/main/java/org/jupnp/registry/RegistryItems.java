@@ -17,7 +17,11 @@ package org.jupnp.registry;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 import org.jupnp.UpnpServiceConfiguration;
@@ -38,24 +42,82 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
 
     protected final RegistryImpl registry;
 
-    protected final Set<RegistryItem<UDN, D>> deviceItems = new HashSet<>();
+    // Root devices by UDN, and the embedded devices of their graphs by UDN and then by the UDN of their root device.
+    // Every received SSDP message looks up a device, so that must not walk all registered device graphs. The keys
+    // are the identifier strings: remote devices choose their UDN, and a HashMap only copes with many keys of the
+    // same hash code if the keys are Comparable.
+    protected final Map<String, RegistryItem<UDN, D>> deviceItems = new HashMap<>();
+    private final Map<String, Map<String, D>> embeddedDevices = new HashMap<>();
     protected final Set<RegistryItem<String, S>> subscriptionItems = new HashSet<>();
 
     RegistryItems(RegistryImpl registry) {
         this.registry = registry;
     }
 
-    Set<RegistryItem<UDN, D>> getDeviceItems() {
-        return deviceItems;
+    /**
+     * @return The items of all registered root devices, use {@link #addDeviceItem(RegistryItem)} and
+     *         {@link #removeDeviceItem(UDN)} to modify them.
+     */
+    Collection<RegistryItem<UDN, D>> getDeviceItems() {
+        return Collections.unmodifiableCollection(deviceItems.values());
     }
 
+    /**
+     * Registers the item of a root device, replacing the item registered under the same UDN.
+     */
     void addDeviceItem(RegistryItem<UDN, D> item) {
-        deviceItems.remove(item);
-        deviceItems.add(item);
+        String rootKey = item.getKey().getIdentifierString();
+        RegistryItem<UDN, D> replacedItem = deviceItems.put(rootKey, item);
+        if (replacedItem != null) {
+            if (replacedItem.getItem() == item.getItem()) {
+                // Same device graph, only the expiration details are new
+                return;
+            }
+            removeEmbeddedDevices(rootKey, replacedItem.getItem());
+        }
+        addEmbeddedDevices(rootKey, item.getItem());
     }
 
+    /**
+     * @return <tt>true</tt> if the item of a root device was registered under the given UDN and has been removed.
+     */
     boolean removeDeviceItem(UDN udn) {
-        return deviceItems.remove(new RegistryItem<>(udn));
+        String rootKey = udn.getIdentifierString();
+        RegistryItem<UDN, D> removedItem = deviceItems.remove(rootKey);
+        if (removedItem == null) {
+            return false;
+        }
+        removeEmbeddedDevices(rootKey, removedItem.getItem());
+        return true;
+    }
+
+    private void addEmbeddedDevices(String rootKey, D device) {
+        if (device.hasEmbeddedDevices()) {
+            for (D embeddedDevice : (D[]) device.getEmbeddedDevices()) {
+                if (embeddedDevice == null) {
+                    continue;
+                }
+                embeddedDevices.computeIfAbsent(embeddedDevice.getIdentity().getUdn().getIdentifierString(),
+                        key -> new LinkedHashMap<>(1)).putIfAbsent(rootKey, embeddedDevice);
+                addEmbeddedDevices(rootKey, embeddedDevice);
+            }
+        }
+    }
+
+    private void removeEmbeddedDevices(String rootKey, D device) {
+        if (device.hasEmbeddedDevices()) {
+            for (D embeddedDevice : (D[]) device.getEmbeddedDevices()) {
+                if (embeddedDevice == null) {
+                    continue;
+                }
+                String key = embeddedDevice.getIdentity().getUdn().getIdentifierString();
+                Map<String, D> devices = embeddedDevices.get(key);
+                if (devices != null && devices.remove(rootKey) != null && devices.isEmpty()) {
+                    embeddedDevices.remove(key);
+                }
+                removeEmbeddedDevices(rootKey, embeddedDevice);
+            }
+        }
     }
 
     Set<RegistryItem<String, S>> getSubscriptionItems() {
@@ -77,23 +139,39 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
      *
      * @param udn A unique device name.
      * @param rootOnly Set to true if only root devices (no embedded) should be searched
-     * @return Any registered root or embedded device under the given UDN, <tt>null</tt> if
+     * @return The registered root device with the given UDN. If there is none and embedded devices are searched,
+     *         the embedded device with the given UDN of the root device that was registered first. <tt>null</tt> if
      *         no device with the given UDN has been registered.
      */
     D get(UDN udn, boolean rootOnly) {
-        for (RegistryItem<UDN, D> item : deviceItems) {
-            D device = item.getItem();
-            if (device.getIdentity().getUdn().equals(udn)) {
-                return device;
-            }
-            if (!rootOnly) {
-                D foundDevice = (D) item.getItem().findDevice(udn);
-                if (foundDevice != null) {
-                    return foundDevice;
-                }
+        if (udn == null) {
+            return null;
+        }
+        RegistryItem<UDN, D> item = deviceItems.get(udn.getIdentifierString());
+        if (item != null) {
+            return item.getItem();
+        }
+        if (!rootOnly) {
+            Map<String, D> devices = embeddedDevices.get(udn.getIdentifierString());
+            if (devices != null) {
+                return devices.values().iterator().next();
             }
         }
         return null;
+    }
+
+    /**
+     * @param udn A unique device name.
+     * @return The embedded devices with the given UDN of all registered device graphs, in the order in which their
+     *         root devices were registered. Several device graphs can embed a device with the same UDN. This is a
+     *         view, do not add or remove devices while iterating it.
+     */
+    Collection<D> getEmbedded(UDN udn) {
+        Map<String, D> devices = udn == null ? null : embeddedDevices.get(udn.getIdentifierString());
+        if (devices == null) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableCollection(devices.values());
     }
 
     /**
@@ -107,7 +185,7 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
      */
     Collection<D> get(DeviceType deviceType) {
         Collection<D> devices = new HashSet<>();
-        for (RegistryItem<UDN, D> item : deviceItems) {
+        for (RegistryItem<UDN, D> item : deviceItems.values()) {
             D[] d = (D[]) item.getItem().findDevices(deviceType);
             if (d != null) {
                 devices.addAll(Arrays.asList(d));
@@ -124,7 +202,7 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
      */
     Collection<D> get(ServiceType serviceType) {
         Collection<D> devices = new HashSet<>();
-        for (RegistryItem<UDN, D> item : deviceItems) {
+        for (RegistryItem<UDN, D> item : deviceItems.values()) {
 
             D[] d = (D[]) item.getItem().findDevices(serviceType);
             if (d != null) {
@@ -136,7 +214,7 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
 
     Collection<D> get() {
         Collection<D> devices = new HashSet<>();
-        for (RegistryItem<UDN, D> item : deviceItems) {
+        for (RegistryItem<UDN, D> item : deviceItems.values()) {
             devices.add(item.getItem());
         }
         return devices;
@@ -147,7 +225,7 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
     }
 
     boolean contains(UDN udn) {
-        return deviceItems.contains(new RegistryItem<UDN, D>(udn));
+        return deviceItems.containsKey(udn.getIdentifierString());
     }
 
     boolean addSubscription(S subscription) {

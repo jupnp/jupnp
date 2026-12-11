@@ -27,8 +27,11 @@ import org.jupnp.data.SampleDeviceRoot;
 import org.jupnp.data.SampleDeviceRootLocal;
 import org.jupnp.mock.MockUpnpService;
 import org.jupnp.model.meta.Device;
+import org.jupnp.model.meta.DeviceDetails;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.model.meta.RemoteDeviceIdentity;
+import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.resource.DeviceDescriptorResource;
 import org.jupnp.model.resource.Resource;
 import org.jupnp.model.types.DeviceType;
@@ -116,6 +119,76 @@ class RegistryBrowseTest {
 
         LocalDevice deviceTwo = SampleData.createLocalDevice();
         assertThrows(RegistrationException.class, () -> upnpService.getRegistry().addDevice(deviceTwo));
+    }
+
+    @Test
+    void findEmbeddedRemoteDevice() {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+        Registry registry = upnpService.getRegistry();
+        RemoteDevice rd = SampleData.createRemoteDevice();
+        RemoteDevice embedded = rd.getEmbeddedDevices()[0];
+        RemoteDevice embeddedInEmbedded = embedded.getEmbeddedDevices()[0];
+
+        registry.addDevice(rd);
+        assertSame(rd, registry.getRemoteDevice(rd.getIdentity().getUdn(), true));
+        assertSame(rd, registry.getRemoteDevice(rd.getIdentity().getUdn(), false));
+        assertSame(embedded, registry.getRemoteDevice(embedded.getIdentity().getUdn(), false));
+        assertSame(embeddedInEmbedded, registry.getRemoteDevice(embeddedInEmbedded.getIdentity().getUdn(), false));
+        assertNull(registry.getRemoteDevice(embedded.getIdentity().getUdn(), true));
+        assertSame(embedded, registry.getDevice(embedded.getIdentity().getUdn(), false));
+
+        // An advertisement of the embedded device refreshes the root device and changes nothing else
+        assertTrue(registry.update(embedded.getIdentity()));
+        assertEquals(1, registry.getRemoteDevices().size());
+        assertSame(rd, registry.getRemoteDevice(rd.getIdentity().getUdn(), true));
+        assertSame(embedded, registry.getRemoteDevice(embedded.getIdentity().getUdn(), false));
+
+        registry.removeDevice(rd);
+        assertNull(registry.getRemoteDevice(rd.getIdentity().getUdn(), false));
+        assertNull(registry.getRemoteDevice(embedded.getIdentity().getUdn(), false));
+        assertNull(registry.getRemoteDevice(embeddedInEmbedded.getIdentity().getUdn(), false));
+    }
+
+    @Test
+    void findRemoteDeviceWithUDNOfSeveralDevices() throws Exception {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+        Registry registry = upnpService.getRegistry();
+        UDN udn = new UDN("MY-DEVICE-456");
+
+        RemoteDevice root = createRemoteDevice(udn, null);
+        RemoteDevice first = createRemoteDevice(new UDN("MY-DEVICE-FIRST"), udn);
+        RemoteDevice second = createRemoteDevice(new UDN("MY-DEVICE-SECOND"), udn);
+        registry.addDevice(root);
+        registry.addDevice(first);
+        registry.addDevice(second);
+        assertEquals(3, registry.getRemoteDevices().size());
+
+        // The root device, then the embedded device of the device graph that was registered first
+        assertSame(root, registry.getRemoteDevice(udn, true));
+        assertSame(root, registry.getRemoteDevice(udn, false));
+
+        registry.removeDevice(root);
+        assertNull(registry.getRemoteDevice(udn, true));
+        assertSame(first.getEmbeddedDevices()[0], registry.getRemoteDevice(udn, false));
+
+        registry.removeDevice(first);
+        assertSame(second.getEmbeddedDevices()[0], registry.getRemoteDevice(udn, false));
+
+        registry.removeDevice(second);
+        assertNull(registry.getRemoteDevice(udn, false));
+        assertEquals(0, registry.getRemoteDevices().size());
+    }
+
+    protected RemoteDevice createRemoteDevice(UDN udn, UDN embeddedUDN) throws Exception {
+        RemoteDeviceIdentity identity = new RemoteDeviceIdentity(udn, 1800, SampleDeviceRoot.getDeviceDescriptorURL(),
+                null, SampleData.getLocalBaseAddress());
+        RemoteDevice embeddedDevice = embeddedUDN == null ? null
+                : new RemoteDevice(new RemoteDeviceIdentity(embeddedUDN, identity), new UDADeviceType("Test", 1),
+                        new DeviceDetails("Test embedded"), (RemoteService) null);
+        return new RemoteDevice(identity, new UDADeviceType("Test", 1), new DeviceDetails("Test"), (RemoteService) null,
+                embeddedDevice);
     }
 
     @Test

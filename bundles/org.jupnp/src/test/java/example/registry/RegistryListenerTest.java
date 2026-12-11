@@ -17,20 +17,27 @@ package example.registry;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.URI;
+
 import org.junit.jupiter.api.Test;
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.data.SampleData;
+import org.jupnp.data.SampleDeviceEmbeddedOne;
+import org.jupnp.data.SampleDeviceRoot;
+import org.jupnp.data.SampleServiceTwo;
 import org.jupnp.mock.MockRouter;
 import org.jupnp.mock.MockUpnpService;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.header.ContentTypeHeader;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.model.meta.RemoteDeviceIdentity;
 import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.profile.RemoteClientInfo;
 import org.jupnp.protocol.RetrieveRemoteDescriptors;
 import org.jupnp.registry.DefaultRegistryListener;
 import org.jupnp.registry.Registry;
+import org.jupnp.util.URIUtil;
 
 class RegistryListenerTest {
 
@@ -282,6 +289,51 @@ class RegistryListenerTest {
         upnpService.getRegistry().removeAllRemoteDevices();
         assertFalse(listener.added);
         assertTrue(listener.removed);
+    }
+
+    @Test
+    void rootDeviceReplacesForeignGraphEmbeddingItsUdn() throws Exception {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+
+        MyListener listener = new MyListener();
+        upnpService.getRegistry().addListener(listener);
+
+        // A device graph from 127.0.0.1 whose embedded device has the UDN and service of the root device below
+        RemoteDevice foreignGraph = SampleData.createRemoteDevice();
+        upnpService.getRegistry().addDevice(foreignGraph);
+        assertTrue(listener.added);
+        listener.reset();
+
+        // A different device announces the same UDN from 127.0.0.2
+        RemoteDeviceIdentity ownerIdentity = new RemoteDeviceIdentity(SampleDeviceEmbeddedOne.getEmbeddedOneUDN(), 1800,
+                URIUtil.createAbsoluteURL(SampleData.getSecondLocalBaseURL(), URI.create("/dev/MY-DEVICE-456/desc")),
+                null, SampleData.getSecondLocalBaseAddress());
+        RemoteDevice owner = new SampleDeviceRoot(ownerIdentity,
+                new SampleServiceTwo().newInstanceRemote(SampleData.getRemoteServiceConstructor()), null)
+                .newInstance(SampleData.getRemoteDeviceConstructor());
+
+        // The embedded device of another host does not make the announced device known, its descriptor has to be
+        // retrieved. Nothing is refreshed or removed before that.
+        assertFalse(upnpService.getRegistry().update(ownerIdentity));
+        assertFalse(listener.removed);
+        assertSame(foreignGraph, upnpService.getRegistry().getRemoteDevice(foreignGraph.getIdentity().getUdn(), true));
+        assertSame(foreignGraph.findDevice(ownerIdentity.getUdn()),
+                upnpService.getRegistry().getRemoteDevice(ownerIdentity.getUdn(), false));
+
+        // The root device outranks the device graph which merely embeds a device with its UDN
+        upnpService.getRegistry().addDevice(owner);
+        assertTrue(listener.added);
+        assertSame(owner, listener.deviceAdded);
+        assertEquals("127.0.0.2", listener.deviceAdded.getIdentity().getDescriptorURL().getHost());
+        assertTrue(listener.removed);
+        assertSame(foreignGraph, listener.deviceRemoved);
+        assertSame(owner, upnpService.getRegistry().getRemoteDevice(ownerIdentity.getUdn(), true));
+        assertSame(owner, upnpService.getRegistry().getRemoteDevice(ownerIdentity.getUdn(), false));
+        assertNull(upnpService.getRegistry().getRemoteDevice(foreignGraph.getIdentity().getUdn(), false));
+        assertEquals(1, upnpService.getRegistry().getRemoteDevices().size());
+
+        upnpService.shutdown();
     }
 
     public static class MyListener extends DefaultRegistryListener {

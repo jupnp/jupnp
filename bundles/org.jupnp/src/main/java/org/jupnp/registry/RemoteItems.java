@@ -15,10 +15,9 @@
  */
 package org.jupnp.registry;
 
+import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -99,31 +98,75 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
             return;
         }
 
-        // Anybody on the network can announce devices, don't keep any number of them. A device which replaces the
-        // registered one with the same UDN takes its place.
-        if (replacedDevice == null && registry.getConfiguration() != null
-                && getDeviceItems().size() >= registry.getConfiguration().getRemoteDeviceMaxCount()) {
-            throw new RegistrationException("Maximum number of remote devices registered ("
-                    + registry.getConfiguration().getRemoteDeviceMaxCount() + "), not adding: " + device);
+        // A root device outranks the device graphs from other descriptor hosts which merely embed a device with its
+        // UDN (see update()). These graphs are replaced, but only after the root device has been validated.
+        List<RemoteDevice> replacedDevices = new ArrayList<>();
+        Set<URI> replacedResources = new HashSet<>();
+        for (RemoteDevice embeddedDevice : getEmbedded(device.getIdentity().getUdn())) {
+            RemoteDevice embeddingRoot = embeddedDevice.getRoot();
+            if (isDifferentDescriptorHost(device.getIdentity(), embeddingRoot.getIdentity())) {
+                replacedDevices.add(embeddingRoot);
+                for (Resource replacedResource : getResources(embeddingRoot)) {
+                    replacedResources.add(replacedResource.getPathQuery());
+                }
+            }
         }
-        checkDescriptorSize(device, descriptorSize);
+
+        // The device takes the place of the registered device with the same UDN, and of its resources
+        Resource[] previousResources = replacedDevice != null ? getResources(replacedDevice) : new Resource[0];
+        for (Resource previousResource : previousResources) {
+            replacedResources.add(previousResource.getPathQuery());
+        }
 
         Resource[] resources = getResources(device);
-        List<Resource> replacedResources = replacedDevice != null ? Arrays.asList(getResources(replacedDevice))
-                : Collections.emptyList();
 
+        Set<String> udns = null;
         for (Resource deviceResource : resources) {
             logger.trace("Validating remote device resource; {}", deviceResource);
-            if (registry.getResource(deviceResource.getPathQuery()) != null
-                    && !replacedResources.contains(deviceResource)) {
+            Resource registeredResource = registry.getResource(deviceResource.getPathQuery());
+            if (registeredResource == null || replacedResources.contains(registeredResource.getPathQuery())) {
+                continue;
+            }
+            // A graph from another descriptor host whose resource conflicts is replaced as well if it claims the UDN
+            // of any device of this graph, as its root or as an embedded device. Otherwise, by claiming the UDN of
+            // an embedded device, it would keep this graph out of the registry for as long as it is registered.
+            if (udns == null) {
+                udns = new HashSet<>();
+                addUdns(device, udns);
+            }
+            RemoteDevice claimingRoot = getRegisteredRoot(registeredResource);
+            if (claimingRoot != null && isDifferentDescriptorHost(device.getIdentity(), claimingRoot.getIdentity())
+                    && claimsAnyUdn(claimingRoot, udns)) {
+                replacedDevices.add(claimingRoot);
+                for (Resource replacedResource : getResources(claimingRoot)) {
+                    replacedResources.add(replacedResource.getPathQuery());
+                }
+            }
+            if (!replacedResources.contains(registeredResource.getPathQuery())) {
                 throw new RegistrationException(
                         "URI namespace conflict with already registered resource: " + deviceResource);
             }
         }
 
+        // Anybody on the network can announce devices, don't keep any number of them. The device takes the place of
+        // the registered device with the same UDN and of the device graphs it replaces, which can be claims of other
+        // descriptor hosts that must not keep it out of a full registry.
+        if (registry.getConfiguration() != null && getDeviceItems().size() - replacedDevices.size()
+                + (replacedDevice == null ? 1 : 0) > registry.getConfiguration().getRemoteDeviceMaxCount()) {
+            throw new RegistrationException("Maximum number of remote devices registered ("
+                    + registry.getConfiguration().getRemoteDeviceMaxCount() + "), not adding: " + device);
+        }
+        checkDescriptorSize(device, descriptorSize, replacedDevices);
+
+        for (RemoteDevice replacedGraph : replacedDevices) {
+            logger.debug("Removing remote device {} of another descriptor host which claims a UDN of device {}",
+                    replacedGraph, device);
+            remove(replacedGraph);
+        }
+
         if (replacedDevice != null) {
             logger.trace("Replacing remote device with newly described services: {}", replacedDevice);
-            for (Resource resource : replacedResources) {
+            for (Resource resource : previousResources) {
                 registry.removeResource(resource);
             }
             // A metadata upgrade is not a device departure. A subscription stays valid if the new graph still
@@ -191,22 +234,29 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
             }
         }
 
-        RemoteDevice registeredRemoteDevice = get(rdIdentity.getUdn(), false);
+        RemoteDevice registeredRemoteDevice = get(rdIdentity.getUdn(), true);
 
         if (registeredRemoteDevice != null) {
-
             // check for IP address change
-            RemoteDeviceIdentity remoteDeviceIdentity = registeredRemoteDevice.getIdentity();
-            if (remoteDeviceIdentity != null) {
-                URL descriptorUrl = rdIdentity.getDescriptorURL();
-                URL remoteDescriptorUrl = remoteDeviceIdentity.getDescriptorURL();
-                if (descriptorUrl != null & remoteDescriptorUrl != null
-                        && !descriptorUrl.getHost().equals(remoteDescriptorUrl.getHost())) {
-                    logger.trace("IP adress has changed - removing the registered device");
-                    remove(registeredRemoteDevice);
-                    return false;
+            if (isDifferentDescriptorHost(rdIdentity, registeredRemoteDevice.getIdentity())) {
+                logger.trace("IP address has changed - removing the registered device graph");
+                remove(registeredRemoteDevice);
+                return false;
+            }
+        } else {
+            // The UDN is at most known as an embedded device, and several device graphs can embed it. Only a graph
+            // from the same descriptor host is refreshed. A graph from another descriptor host is neither refreshed
+            // nor removed here, and it does not make the device known: its claim to the UDN must not keep a root
+            // device with that UDN from being discovered, see add().
+            for (RemoteDevice embeddedDevice : getEmbedded(rdIdentity.getUdn())) {
+                if (!isDifferentDescriptorHost(rdIdentity, embeddedDevice.getRoot().getIdentity())) {
+                    registeredRemoteDevice = embeddedDevice;
+                    break;
                 }
             }
+        }
+
+        if (registeredRemoteDevice != null) {
 
             if (!registeredRemoteDevice.isRoot()) {
                 logger.trace("Updating root device of embedded: {}", registeredRemoteDevice);
@@ -228,6 +278,53 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
 
             return true;
 
+        }
+        return false;
+    }
+
+    private static boolean isDifferentDescriptorHost(RemoteDeviceIdentity identity, RemoteDeviceIdentity other) {
+        if (identity == null || other == null) {
+            return false;
+        }
+        URL descriptorUrl = identity.getDescriptorURL();
+        URL otherDescriptorUrl = other.getDescriptorURL();
+        return descriptorUrl != null && otherDescriptorUrl != null
+                && !descriptorUrl.getHost().equalsIgnoreCase(otherDescriptorUrl.getHost());
+    }
+
+    /**
+     * @return The registered root device of the device graph that the given resource belongs to, <code>null</code>
+     *         if it does not belong to a registered remote device graph.
+     */
+    private RemoteDevice getRegisteredRoot(Resource resource) {
+        if (!(resource.getModel() instanceof RemoteService)) {
+            return null;
+        }
+        RemoteDevice device = ((RemoteService) resource.getModel()).getDevice();
+        if (device == null) {
+            return null;
+        }
+        RemoteDevice root = device.getRoot();
+        return get(root.getIdentity().getUdn(), true) == root ? root : null;
+    }
+
+    private static void addUdns(RemoteDevice device, Set<String> udns) {
+        udns.add(device.getIdentity().getUdn().getIdentifierString());
+        for (RemoteDevice embeddedDevice : device.getEmbeddedDevices()) {
+            if (embeddedDevice != null) {
+                addUdns(embeddedDevice, udns);
+            }
+        }
+    }
+
+    private static boolean claimsAnyUdn(RemoteDevice device, Set<String> udns) {
+        if (udns.contains(device.getIdentity().getUdn().getIdentifierString())) {
+            return true;
+        }
+        for (RemoteDevice embeddedDevice : device.getEmbeddedDevices()) {
+            if (embeddedDevice != null && claimsAnyUdn(embeddedDevice, udns)) {
+                return true;
+            }
         }
         return false;
     }
@@ -448,16 +545,20 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
     /**
      * Refuses a device whose descriptors don't fit into
      * {@link org.jupnp.UpnpServiceConfiguration#getRemoteDescriptorsMaxSize()} together with those of the registered
-     * devices. The size of a registered device with the same UDN is replaced, not counted twice. A device added
-     * without a size is not limited.
+     * devices. The size of a registered device with the same UDN is replaced, not counted twice, and those of the
+     * device graphs which the device replaces don't count. A device added without a size is not limited.
      */
-    private void checkDescriptorSize(RemoteDevice device, long descriptorSize) throws RegistrationException {
+    private void checkDescriptorSize(RemoteDevice device, long descriptorSize, List<RemoteDevice> replacedDevices)
+            throws RegistrationException {
         if (descriptorSize <= 0 || registry.getConfiguration() == null) {
             return;
         }
+        long replacedSize = descriptorSizes.getOrDefault(device.getIdentity().getUdn(), 0L);
+        for (RemoteDevice replacedDevice : replacedDevices) {
+            replacedSize += descriptorSizes.getOrDefault(replacedDevice.getIdentity().getUdn(), 0L);
+        }
         long maxSize = registry.getConfiguration().getRemoteDescriptorsMaxSize();
-        if (descriptorSizeTotal - descriptorSizes.getOrDefault(device.getIdentity().getUdn(), 0L)
-                + descriptorSize > maxSize) {
+        if (descriptorSizeTotal - replacedSize + descriptorSize > maxSize) {
             throw new RegistrationException(
                     "Maximum size of remote device descriptors registered (" + maxSize + "), not adding: " + device);
         }
