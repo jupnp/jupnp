@@ -77,7 +77,22 @@ import org.xml.sax.SAXException;
  */
 public class DIDLParser extends SAXParser {
 
+    private static final int MAX_RESOURCE_PROTOCOL_WARNINGS = 3;
+
+    /**
+     * The sender of the content chooses how many of its objects are incomplete and how long their identifiers are.
+     * Only this many missing elements are logged per content, the others are counted.
+     */
+    private static final int MAX_MISSING_ELEMENT_WARNINGS = 3;
+
+    private static final int MAX_INVALID_WRITE_STATUS_MESSAGES = 3;
+
+    private static final int MAX_LOGGED_FIELD_LENGTH = 256;
+
     private final Logger logger = LoggerFactory.getLogger(DIDLParser.class);
+    private int invalidResourceProtocolInfos;
+    private int missingElements;
+    private int invalidWriteStatusValues;
 
     public static final String UNKNOWN_TITLE = "Unknown Title";
 
@@ -111,8 +126,41 @@ public class DIDLParser extends SAXParser {
         createRootHandler(content, this);
 
         logger.debug("Parsing DIDL XML content");
-        parse(new InputSource(new StringReader(xml)));
+        invalidResourceProtocolInfos = 0;
+        missingElements = 0;
+        invalidWriteStatusValues = 0;
+        try {
+            parse(new InputSource(new StringReader(xml)));
+        } finally {
+            if (invalidResourceProtocolInfos > MAX_RESOURCE_PROTOCOL_WARNINGS) {
+                logger.warn("In DIDL content, ignored {} resources with invalid protocol info",
+                        invalidResourceProtocolInfos);
+            }
+            if (missingElements > MAX_MISSING_ELEMENT_WARNINGS) {
+                logger.warn("In DIDL content, {} 'dc:title' or 'upnp:class' elements are missing in total",
+                        missingElements);
+            }
+            if (invalidWriteStatusValues > MAX_INVALID_WRITE_STATUS_MESSAGES) {
+                logger.info("Ignored {} invalid writeStatus values in total", invalidWriteStatusValues);
+            }
+        }
         return content;
+    }
+
+    private void warnMissingElement(String element, String objectType, String id) {
+        if (missingElements++ < MAX_MISSING_ELEMENT_WARNINGS) {
+            logger.warn("In DIDL content, missing '{}' element for {}: {}", element, objectType, logField(id));
+        }
+    }
+
+    private static String logField(String field) {
+        if (field == null) {
+            return null;
+        }
+        String bounded = field.length() <= MAX_LOGGED_FIELD_LENGTH ? field
+                : field.substring(0, MAX_LOGGED_FIELD_LENGTH) + "...";
+        // No control characters and Unicode line separators, the field must not start a new line in the log
+        return bounded.replaceAll("[\\p{Cntrl}\u0085\u2028\u2029]", " ");
     }
 
     protected RootHandler createRootHandler(DIDLContent instance, SAXParser parser) {
@@ -195,7 +243,9 @@ public class DIDLParser extends SAXParser {
         try {
             res.setProtocolInfo(new ProtocolInfo(attributes.getValue("protocolInfo")));
         } catch (InvalidValueException e) {
-            logger.warn("In DIDL content, invalid resource protocol info", e);
+            if (invalidResourceProtocolInfos++ < MAX_RESOURCE_PROTOCOL_WARNINGS) {
+                logger.warn("In DIDL content, invalid resource protocol info");
+            }
             return null;
         }
 
@@ -678,7 +728,9 @@ public class DIDLParser extends SAXParser {
                     try {
                         getInstance().setWriteStatus(WriteStatus.valueOf(getCharacters()));
                     } catch (Exception e) {
-                        logger.info("Ignoring invalid writeStatus value: {}", getCharacters());
+                        if (invalidWriteStatusValues++ < MAX_INVALID_WRITE_STATUS_MESSAGES) {
+                            logger.info("Ignoring invalid writeStatus value: {}", logField(getCharacters()));
+                        }
                     }
                 } else if ("class".equals(localName)) {
                     getInstance().setClazz(new DIDLObject.Class(getCharacters(), getAttributes().getValue("name")));
@@ -773,6 +825,8 @@ public class DIDLParser extends SAXParser {
 
     public class RootHandler extends Handler<DIDLContent> {
 
+        private boolean contentEnded;
+
         RootHandler(DIDLContent instance, SAXParser parser) {
             super(instance, parser);
         }
@@ -810,14 +864,21 @@ public class DIDLParser extends SAXParser {
         @Override
         protected boolean isLastElement(String uri, String localName, String qName) {
             if (DIDLContent.NAMESPACE_URI.equals(uri) && "DIDL-Lite".equals(localName)) {
-
-                // Now transform all the generically typed Container and Item instances into
-                // more specific Album, MusicTrack, etc. instances
-                getInstance().replaceGenericContainerAndItems();
-
+                // This handler has no parent and stays installed, so an element with this name can end more
+                // than once: what has to happen once per document is done in endDocument()
+                contentEnded = true;
                 return true;
             }
             return false;
+        }
+
+        @Override
+        public void endDocument() throws SAXException {
+            if (contentEnded) {
+                // Now transform all the generically typed Container and Item instances into
+                // more specific Album, MusicTrack, etc. instances
+                getInstance().replaceGenericContainerAndItems();
+            }
         }
     }
 
@@ -887,11 +948,10 @@ public class DIDLParser extends SAXParser {
         protected boolean isLastElement(String uri, String localName, String qName) {
             if (DIDLContent.NAMESPACE_URI.equals(uri) && "container".equals(localName)) {
                 if (getInstance().getTitle() == null) {
-                    logger.warn("In DIDL content, missing 'dc:title' element for container: {}", getInstance().getId());
+                    warnMissingElement("dc:title", "container", getInstance().getId());
                 }
                 if (getInstance().getClazz() == null) {
-                    logger.warn("In DIDL content, missing 'upnp:class' element for container: {}",
-                            getInstance().getId());
+                    warnMissingElement("upnp:class", "container", getInstance().getId());
                 }
                 return true;
             }
@@ -934,10 +994,10 @@ public class DIDLParser extends SAXParser {
         protected boolean isLastElement(String uri, String localName, String qName) {
             if (DIDLContent.NAMESPACE_URI.equals(uri) && "item".equals(localName)) {
                 if (getInstance().getTitle() == null) {
-                    logger.warn("In DIDL content, missing 'dc:title' element for item: {}", getInstance().getId());
+                    warnMissingElement("dc:title", "item", getInstance().getId());
                 }
                 if (getInstance().getClazz() == null) {
-                    logger.warn("In DIDL content, missing 'upnp:class' element for item: {}", getInstance().getId());
+                    warnMissingElement("upnp:class", "item", getInstance().getId());
                 }
                 return true;
             }
@@ -968,11 +1028,18 @@ public class DIDLParser extends SAXParser {
      * The root element of this document is a wrapper in the namespace
      * {@link org.jupnp.support.model.DIDLContent#DESC_WRAPPER_NAMESPACE_URI}.
      * </p>
+     * <p>
+     * The content comes from a remote device, parsing fails if its elements are nested deeper than {@link #MAX_DEPTH}
+     * levels.
+     * </p>
      */
     @SuppressWarnings({ "rawtypes", "unchecked" })
     public static class DescMetaHandler extends Handler<DescMeta> {
 
+        public static final int MAX_DEPTH = 64;
+
         protected Element current;
+        protected int depth;
 
         public DescMetaHandler(DescMeta instance, Handler<?> parent) {
             super(instance, parent);
@@ -989,6 +1056,11 @@ public class DIDLParser extends SAXParser {
         public void startElement(String uri, String localName, String qName, Attributes attributes)
                 throws SAXException {
             super.startElement(uri, localName, qName, attributes);
+
+            if (depth >= MAX_DEPTH) {
+                throw new SAXException("Elements in 'desc' are nested deeper than " + MAX_DEPTH + " levels");
+            }
+            depth++;
 
             Element newEl = getInstance().getMetadata().createElementNS(uri, qName);
             for (int i = 0; i < attributes.getLength(); i++) {
@@ -1011,6 +1083,7 @@ public class DIDLParser extends SAXParser {
             }
 
             current = (Element) current.getParentNode();
+            depth--;
 
             // Reset this so we can continue parsing child nodes with this handler
             characters = new StringBuilder();

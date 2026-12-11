@@ -36,6 +36,12 @@ import org.jupnp.model.types.UnsignedIntegerOneByteDatatype;
 import org.jupnp.model.types.UnsignedIntegerTwoBytesDatatype;
 import org.jupnp.model.types.csv.CSVBoolean;
 import org.jupnp.model.types.csv.CSVString;
+import org.jupnp.util.SpecificationViolationReporter;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 class DatatypesTest {
 
@@ -288,5 +294,31 @@ class DatatypesTest {
         FloatDatatype dt = (FloatDatatype) Datatype.Builtin.R4.getDatatype();
         Float f = dt.valueOf("1.23456");
         assertEquals(1.23456f, f);
+    }
+
+    @Test
+    void reportsNegativeUnsignedIntegerInLimitedLengthAndOnOneLine() {
+        Logger logger = (Logger) LoggerFactory.getLogger(SpecificationViolationReporter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        SpecificationViolationReporter.enableReporting();
+        try {
+            UnsignedIntegerTwoBytesDatatype typeTwo = new UnsignedIntegerTwoBytesDatatype();
+            assertEquals(0L, typeTwo.valueOf("-1").getValue());
+            assertEquals(0L, typeTwo.valueOf("-2\r\n3\u00854\u20285\u20296\t7").getValue());
+            assertEquals(0L, typeTwo.valueOf("-" + "A".repeat(10000)).getValue());
+
+            assertEquals(3, appender.list.size());
+            assertEquals("UPnP specification violation: Invalid negative integer value '-1', assuming value 0!",
+                    appender.list.get(0).getFormattedMessage());
+            assertEquals(
+                    "UPnP specification violation: Invalid negative integer value '-2??3?4?5?6?7', assuming value 0!",
+                    appender.list.get(1).getFormattedMessage());
+            assertEquals("UPnP specification violation: Invalid negative integer value '-" + "A".repeat(31)
+                    + "...', assuming value 0!", appender.list.get(2).getFormattedMessage());
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }
