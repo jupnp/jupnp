@@ -134,6 +134,19 @@ class OSGiNullEventValueTest {
     }
 
     @Test
+    void retiredListenerIgnoresQueuedRetryAndEvents() {
+        callback.failed(null, null, null, "Peer unavailable");
+        assertTrue(callback.takeSubscriptionLost());
+
+        callback.retire(Runnable::run);
+        assertDoesNotThrow(callback::run);
+        receive(0, "Status", "1");
+
+        assertFalse(callback.takeSubscriptionLost());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
     void vendorDatatypeValueIsLeftOutOfEvents() {
         receive(0, "Vendor", "something");
         assertTrue(events.isEmpty());

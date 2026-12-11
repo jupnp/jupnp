@@ -31,11 +31,13 @@ import org.osgi.service.upnp.UPnPLocalStateVariable;
  */
 public class OSGiDataConverter {
 
-    private static final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd");
-    private static final SimpleDateFormat dateTimeFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
-    private static final SimpleDateFormat dateTimeTZFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ");
-    private static final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss");
-    private static final SimpleDateFormat timeTZFormat = new SimpleDateFormat("HH:mm:ssZ");
+    // Only the patterns are shared: SimpleDateFormat is not thread-safe, and values are converted concurrently on the
+    // threads that handle action and event requests, so a formatter is created for each conversion.
+    private static final String DATE_FORMAT = "yyyy-MM-dd";
+    private static final String DATETIME_FORMAT = "yyyy-MM-dd'T'HH:mm:ss";
+    private static final String DATETIME_TZ_FORMAT = "yyyy-MM-dd'T'HH:mm:ssZ";
+    private static final String TIME_FORMAT = "HH:mm:ss";
+    private static final String TIME_TZ_FORMAT = "HH:mm:ssZ";
 
     /*
      * Integer ui1, ui2, i1, i2, i4, int
@@ -264,22 +266,22 @@ public class OSGiDataConverter {
             Date date = (Date) value;
 
             if (type.equals(UPnPLocalStateVariable.TYPE_DATE)) {
-                value = dateFormat.format(date);
+                value = new SimpleDateFormat(DATE_FORMAT).format(date);
             } else if (type.equals(UPnPLocalStateVariable.TYPE_DATETIME)) {
-                value = dateTimeFormat.format(date);
+                value = new SimpleDateFormat(DATETIME_FORMAT).format(date);
             } else if (type.equals(UPnPLocalStateVariable.TYPE_DATETIME_TZ)) {
-                value = dateTimeTZFormat.format(date);
+                value = new SimpleDateFormat(DATETIME_TZ_FORMAT).format(date);
             }
         } else if (value instanceof Long) {
 
             if (type.equals(UPnPLocalStateVariable.TYPE_TIME)) {
                 int offset = TimeZone.getDefault().getOffset((Long) value);
                 Date date = new Date((Long) value - offset);
-                value = timeFormat.format(date);
+                value = new SimpleDateFormat(TIME_FORMAT).format(date);
             } else if (type.equals(UPnPLocalStateVariable.TYPE_TIME_TZ)) {
                 int offset = TimeZone.getDefault().getOffset((Long) value);
                 Date date = new Date((Long) value - offset);
-                value = timeTZFormat.format(date);
+                value = new SimpleDateFormat(TIME_TZ_FORMAT).format(date);
             } else {
                 value = value.toString();
             }

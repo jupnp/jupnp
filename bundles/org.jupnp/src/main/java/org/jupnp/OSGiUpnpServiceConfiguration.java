@@ -414,11 +414,7 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
 
     @Override
     public ExecutorService getAsyncProtocolExecutor() {
-        if (asyncThreadPool) {
-            return asyncExecutorService;
-        } else {
-            return Executors.newCachedThreadPool();
-        }
+        return asyncExecutorService;
     }
 
     @Override
@@ -501,41 +497,38 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     }
 
     protected ExecutorService getRemoteExecutorService() {
-        if (remoteThreadPool) {
-            return remoteExecutorService;
-        } else {
-            return Executors.newCachedThreadPool();
-        }
+        return remoteExecutorService;
     }
 
     protected ExecutorService getMainExecutorService() {
-        if (mainThreadPool) {
-            return mainExecutorService;
-        } else {
-            return Executors.newCachedThreadPool();
-        }
+        return mainExecutorService;
     }
 
     protected void createExecutorServices() {
+        // A pool size of -1 deactivates the limit, not the pool: the unlimited pools are created once here as well,
+        // so that the getters hand out the same instance for every task and shutdownExecutorServices() stops them.
         if (mainThreadPool) {
             logger.debug("Creating mainThreadPool");
             mainExecutorService = createMainExecutorService();
         } else {
-            logger.debug("Skipping mainThreadPool creation.");
+            logger.debug("Creating mainThreadPool without limit");
+            mainExecutorService = Executors.newCachedThreadPool();
         }
 
         if (asyncThreadPool) {
             logger.debug("Creating asyncThreadPool");
             asyncExecutorService = createAsyncProtocolExecutorService();
         } else {
-            logger.debug("Skipping asyncThreadPool creation.");
+            logger.debug("Creating asyncThreadPool without limit");
+            asyncExecutorService = Executors.newCachedThreadPool();
         }
 
         if (remoteThreadPool) {
             logger.debug("Creating remoteThreadPool");
             remoteExecutorService = createRemoteProtocolExecutorService();
         } else {
-            logger.debug("Skipping remoteThreadPool creation.");
+            logger.debug("Creating remoteThreadPool without limit");
+            remoteExecutorService = Executors.newCachedThreadPool();
         }
     }
 

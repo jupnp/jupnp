@@ -16,8 +16,9 @@
 package org.jupnp.osgi.impl;
 
 import java.util.ArrayList;
-import java.util.Hashtable;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jupnp.model.meta.Action;
 import org.jupnp.model.meta.Service;
@@ -33,16 +34,16 @@ public class UPnPServiceImpl implements UPnPService {
 
     private Service service;
     private UPnPAction[] actions;
-    private Hashtable<String, UPnPAction> actionsIndex;
+    private Map<String, UPnPAction> actionsIndex;
     private UPnPStateVariable[] variables;
-    private Hashtable<String, UPnPStateVariable> variablesIndex;
+    private Map<String, UPnPStateVariable> variablesIndex;
 
     public UPnPServiceImpl(Service service) {
         this.service = service;
 
         if (service.getActions() != null) {
             List<UPnPAction> list = new ArrayList<>();
-            actionsIndex = new Hashtable<>();
+            actionsIndex = new ConcurrentHashMap<>();
 
             for (Action<?> action : service.getActions()) {
                 UPnPAction item = new UPnPActionImpl(action);
@@ -55,7 +56,7 @@ public class UPnPServiceImpl implements UPnPService {
 
         if (service.getStateVariables() != null) {
             List<UPnPStateVariable> list = new ArrayList<>();
-            variablesIndex = new Hashtable<>();
+            variablesIndex = new ConcurrentHashMap<>();
 
             for (StateVariable<?> variable : service.getStateVariables()) {
                 UPnPStateVariable item = new UPnPStateVariableImpl(variable);

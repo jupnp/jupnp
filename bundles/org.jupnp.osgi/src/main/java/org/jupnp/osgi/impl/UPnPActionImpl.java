@@ -18,7 +18,6 @@ package org.jupnp.osgi.impl;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Dictionary;
-import java.util.Hashtable;
 import java.util.List;
 
 import org.jupnp.controlpoint.ActionCallback;
@@ -29,6 +28,7 @@ import org.jupnp.model.meta.Action;
 import org.jupnp.model.meta.ActionArgument;
 import org.jupnp.model.meta.StateVariable;
 import org.jupnp.model.types.Datatype.Builtin;
+import org.jupnp.osgi.util.ConcurrentHashMapDictionary;
 import org.jupnp.osgi.util.OSGiContext;
 import org.jupnp.osgi.util.OSGiDataConverter;
 import org.osgi.service.upnp.UPnPAction;
@@ -136,7 +136,8 @@ public class UPnPActionImpl implements UPnPAction {
         if (actionInvocation.getFailure() == null) {
             ActionArgumentValue<?>[] arguments = actionInvocation.getOutput();
             if (arguments != null && arguments.length != 0) {
-                output = new Hashtable<>();
+                // the names are chosen by the remote device: not a Hashtable, see ConcurrentHashMapDictionary
+                output = new ConcurrentHashMapDictionary<>();
                 for (ActionArgumentValue<?> argument : arguments) {
                     String name = argument.getArgument().getName();
                     Object value = argument.getValue();
