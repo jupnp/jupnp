@@ -24,6 +24,7 @@ import java.util.ListIterator;
 import java.util.concurrent.RejectedExecutionException;
 
 import org.jupnp.UpnpService;
+import org.jupnp.model.Constants;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.message.StreamRequestMessage;
@@ -141,7 +142,7 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
         }
 
         logger.trace("Renewing subscription: {}", subscription);
-        subscription.setSubscriptionDuration(requestMessage.getRequestedTimeoutSeconds());
+        subscription.setSubscriptionDuration(getSubscriptionDurationSeconds(requestMessage));
         if (getUpnpService().getRegistry().updateLocalSubscription(subscription)) {
             return new OutgoingSubscribeResponseMessage(subscription);
         } else {
@@ -165,40 +166,70 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
             return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
         }
 
-        Integer timeoutSeconds;
-        if (getUpnpService().getConfiguration().isReceivedSubscriptionTimeoutIgnored()) {
-            timeoutSeconds = null; // Use default value
-        } else {
-            timeoutSeconds = requestMessage.getRequestedTimeoutSeconds();
-        }
-
         try {
-            subscription = new LocalGENASubscription(service, timeoutSeconds, callbackURLs) {
-                @Override
-                public void established() {
-                }
-
-                @Override
-                public void ended(CancelReason reason) {
-                }
-
-                @Override
-                public void eventReceived() {
-                    // The only thing we are interested in, sending an event when the state changes
-                    getUpnpService().getConfiguration().getSyncProtocolExecutorService()
-                            .execute(getUpnpService().getProtocolFactory().createSendingEvent(this));
-                }
-            };
+            subscription = new EventSendingSubscription(getUpnpService(), service,
+                    getSubscriptionDurationSeconds(requestMessage), callbackURLs);
         } catch (Exception e) {
             logger.warn("Couldn't create local subscription to service", e);
             return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.INTERNAL_SERVER_ERROR);
         }
 
-        logger.trace("Adding subscription to registry: {}", subscription);
-        getUpnpService().getRegistry().addLocalSubscription(subscription);
+        int maxCount = getUpnpService().getConfiguration().getLocalSubscriptionMaxCount();
+        if (!getUpnpService().getRegistry().addLocalSubscriptionIfCapacity(subscription, maxCount)) {
+            logger.debug("Unable to register local subscription within the configured maximum of {}", maxCount);
+            subscription = null;
+            return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.INTERNAL_SERVER_ERROR);
+        }
 
         logger.trace("Returning subscription response, waiting to send initial event");
         return new OutgoingSubscribeResponseMessage(subscription);
+    }
+
+    /**
+     * The subscriber only proposes a duration, it must not keep a subscription registered for an unlimited (or
+     * practically unlimited) time after its last renewal.
+     *
+     * @return <code>null</code> for the default duration, if none was requested, if the configuration ignores
+     *         requested durations, or if it is 0 (which never expires in the registry). Otherwise the requested
+     *         duration, limited to {@link Constants#MAX_SUBSCRIPTION_DURATION_SECONDS}.
+     */
+    protected Integer getSubscriptionDurationSeconds(IncomingSubscribeRequestMessage requestMessage) {
+        Integer timeoutSeconds = requestMessage.getRequestedTimeoutSeconds();
+        if (timeoutSeconds == null || timeoutSeconds <= 0
+                || getUpnpService().getConfiguration().isReceivedSubscriptionTimeoutIgnored()) {
+            return null; // Use default value
+        }
+        return Math.min(timeoutSeconds, Constants.MAX_SUBSCRIPTION_DURATION_SECONDS);
+    }
+
+    /**
+     * The subscription of a remote control point. This is not an inner class: the subscription stays in the registry
+     * long after this protocol has completed and must not keep it, and with it the whole SUBSCRIBE request, in memory.
+     */
+    protected static class EventSendingSubscription extends LocalGENASubscription {
+
+        private final UpnpService upnpService;
+
+        protected EventSendingSubscription(UpnpService upnpService, LocalService service,
+                Integer requestedDurationSeconds, List<URL> callbackURLs) throws Exception {
+            super(service, requestedDurationSeconds, callbackURLs);
+            this.upnpService = upnpService;
+        }
+
+        @Override
+        public void established() {
+        }
+
+        @Override
+        public void ended(CancelReason reason) {
+        }
+
+        @Override
+        public void eventReceived() {
+            // The only thing we are interested in, sending an event when the state changes
+            upnpService.getConfiguration().getSyncProtocolExecutorService()
+                    .execute(upnpService.getProtocolFactory().createSendingEvent(this));
+        }
     }
 
     @Override

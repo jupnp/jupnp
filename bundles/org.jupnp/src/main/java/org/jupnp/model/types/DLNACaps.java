@@ -17,6 +17,7 @@ package org.jupnp.model.types;
 
 import java.util.Arrays;
 
+import org.jupnp.model.Constants;
 import org.jupnp.model.ModelUtil;
 
 /**
@@ -36,9 +37,19 @@ public class DLNACaps {
         return caps;
     }
 
+    /**
+     * @throws InvalidValueException if the value has more than {@link Constants#MAX_DLNA_CAPS} entries.
+     */
     public static DLNACaps valueOf(String s) throws InvalidValueException {
         if (s == null || s.isEmpty())
             return new DLNACaps(new String[0]);
+        // Count the entries before splitting: a remote device must not make us create any number of them
+        int entries = 1;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == ',' && ++entries > Constants.MAX_DLNA_CAPS) {
+                throw new InvalidValueException("More than " + Constants.MAX_DLNA_CAPS + " DLNA capabilities");
+            }
+        }
         String[] caps = s.split(",");
         String[] trimmed = new String[caps.length];
         for (int i = 0; i < caps.length; i++) {

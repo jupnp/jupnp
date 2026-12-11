@@ -24,6 +24,7 @@ import java.util.TimeZone;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.model.types.Base64Datatype;
+import org.jupnp.model.types.DLNACaps;
 import org.jupnp.model.types.DLNADoc;
 import org.jupnp.model.types.Datatype;
 import org.jupnp.model.types.DateTimeDatatype;
@@ -290,6 +291,17 @@ class DatatypesTest {
         assertEquals("M-DMS", doc.getDevClass());
         assertEquals(DLNADoc.Version.V1_5.toString(), doc.getVersion());
         assertEquals("M-DMS-1.50", doc.toString());
+    }
+
+    @Test
+    void parseDLNACaps() {
+        String caps = "av-upload, image-upload" + ",audio-upload".repeat(62);
+        assertEquals(64, DLNACaps.valueOf(caps).getCaps().length);
+        assertEquals("image-upload", DLNACaps.valueOf(caps).getCaps()[1]);
+
+        assertThrows(InvalidValueException.class, () -> DLNACaps.valueOf(caps + ",audio-upload"));
+        // The separators are counted, empty entries too
+        assertThrows(InvalidValueException.class, () -> DLNACaps.valueOf(",".repeat(64)));
     }
 
     @Test

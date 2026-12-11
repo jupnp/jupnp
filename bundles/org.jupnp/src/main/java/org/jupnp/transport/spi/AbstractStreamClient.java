@@ -129,6 +129,11 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
 
             handleRequestFailure(requestMessage);
             return null;
+
+        } catch (java.util.concurrent.CancellationException e) {
+            // The request was never executed, e.g. because the overloaded executor discarded it
+            logger.warn("HTTP request was not executed: {}", requestMessage);
+            return null;
         } finally {
             onFinally(request);
         }

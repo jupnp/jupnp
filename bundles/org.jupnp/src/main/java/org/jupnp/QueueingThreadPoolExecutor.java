@@ -16,12 +16,15 @@
 package org.jupnp;
 
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedTransferQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -50,7 +53,9 @@ import org.slf4j.LoggerFactory;
  * a thread rather than queuing it.</li>
  * <li>If threadPoolSize threads are busy, new requests will be put in a FIFO queue and processed as soon as a thread
  * becomes idle.</li>
- * <li>The queue size is unbound, i.e. requests will never be rejected.
+ * <li>The queue size is unbound by default, i.e. requests will never be rejected. If a bounded queue is provided,
+ * requests are discarded when the queue is full. Use {@link #executeOrReject(Runnable)} for a task whose caller has
+ * to know that it is not going to be executed.
  * <li>Threads are terminated after being idle for at least 10 seconds.
  * </ul>
  * Please note that this implementation (with its partially hard-coded settings) is specifically targeted for use
@@ -75,6 +80,15 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
     private final ReadWriteLock lock = new ReentrantReadWriteLock(true);
 
     private final Object semaphore = new Object();
+
+    /** Whether tasks have been discarded since the queue thread was started, to warn about it only once */
+    private final AtomicBoolean discardingTasks = new AtomicBoolean();
+
+    /**
+     * A task of {@link #executeOrReject(Runnable)} which no thread of the pool has taken from the queue thread and
+     * which did not fit into the queue again, the queue thread hands it over next
+     */
+    private volatile Runnable retryTask;
 
     private final String threadPoolName;
 
@@ -112,7 +126,7 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
      *
      * @param name the name of the thread pool, will be used as a prefix for the name of the threads
      * @param threadPoolSize the maximum size of the pool
-     * @param taskQueue the task queue to use
+     * @param taskQueue the task queue to use, tasks are discarded when it is bounded and full
      * @return the {@link QueueingThreadPoolExecutor} instance
      */
     public static QueueingThreadPoolExecutor createInstance(String name, int threadPoolSize,
@@ -125,7 +139,7 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
     }
 
     /**
-     * Adds a new task to the queue
+     * Adds a new task to the queue. The task is discarded if the queue is full.
      *
      * @param runnable the task to add
      */
@@ -139,6 +153,7 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
                 // check again to make sure it has not been created by another thread
                 if (queueThread == null || !queueThread.isAlive()) {
                     logger.info("Thread pool '{}' exhausted, queueing tasks now.", threadPoolName);
+                    discardingTasks.set(false);
                     queueThread = createNewQueueThread();
                     queueThread.start();
                 }
@@ -149,10 +164,37 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
             }
         }
 
+        // Only the queue thread adds a task for the second time, when no thread of the pool has taken it
+        boolean accepted = false;
+        if (runnable instanceof RejectableTask) {
+            RejectableTask task = (RejectableTask) runnable;
+            accepted = task.queued;
+            task.queued = true;
+        }
+
+        boolean queued;
         try {
-            taskQueue.add(runnable);
+            queued = taskQueue.offer(runnable);
         } finally {
             lock.readLock().unlock();
+        }
+
+        if (!queued && accepted) {
+            // The caller has been told that the task is going to be executed, so do not discard it
+            retryTask = runnable;
+        } else if (!queued) {
+            // Log and discard
+            if (discardingTasks.compareAndSet(false, true)) {
+                logger.warn("Queue of thread pool '{}' is full, discarding tasks now.", threadPoolName);
+            }
+            logger.debug("Discarding {} of thread pool '{}'.", runnable.getClass(), threadPoolName);
+            if (runnable instanceof Future) {
+                // do not leave the caller of submit() waiting for a task that will never be executed
+                ((Future<?>) runnable).cancel(false);
+            }
+            if (runnable instanceof RejectableTask) {
+                throw new RejectedExecutionException("Queue of thread pool '" + threadPoolName + "' is full");
+            }
         }
     }
 
@@ -192,7 +234,34 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
             // ignore incoming tasks when the executor is shutdown
             if (!isShutdown()) {
                 addToQueue(command);
+            } else {
+                rejectAfterShutdown(command);
             }
+        }
+    }
+
+    /**
+     * Executes the given task like {@link #execute(Runnable)}, but reports it to the caller when the task cannot be
+     * accepted instead of discarding the task silently.
+     *
+     * @param command the task to execute
+     * @throws RejectedExecutionException if the task is not going to be executed because the queue is full or
+     *             because the executor has been shut down
+     */
+    public void executeOrReject(Runnable command) {
+        if (command == null) {
+            throw new NullPointerException();
+        }
+        execute(new RejectableTask(command));
+    }
+
+    /**
+     * Reports a task of {@link #executeOrReject(Runnable)} which arrives after the shutdown to its caller. All other
+     * tasks are ignored, as are the tasks that had been accepted before the shutdown.
+     */
+    private static void rejectAfterShutdown(Runnable runnable) {
+        if (runnable instanceof RejectableTask && !((RejectableTask) runnable).queued) {
+            throw new RejectedExecutionException("Thread pool has been shut down");
         }
     }
 
@@ -203,8 +272,13 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
                 if (QueueingThreadPoolExecutor.this.getActiveCount() < QueueingThreadPoolExecutor.this
                         .getMaximumPoolSize()) {
                     try {
-                        // keep waiting for max 2 seconds if further tasks are pushed to the queue
-                        Runnable runnable = taskQueue.poll(2, TimeUnit.SECONDS);
+                        Runnable runnable = retryTask;
+                        if (runnable != null) {
+                            retryTask = null;
+                        } else {
+                            // keep waiting for max 2 seconds if further tasks are pushed to the queue
+                            runnable = taskQueue.poll(2, TimeUnit.SECONDS);
+                        }
                         if (runnable != null) {
                             logger.debug("Executing queued task of thread pool '{}'.", threadPoolName);
                             QueueingThreadPoolExecutor.super.execute(runnable);
@@ -277,7 +351,29 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
             if (!threadPoolExecutor.isShutdown()) {
                 QueueingThreadPoolExecutor queueingThreadPoolExecutor = (QueueingThreadPoolExecutor) threadPoolExecutor;
                 queueingThreadPoolExecutor.addToQueue(runnable);
+            } else {
+                rejectAfterShutdown(runnable);
             }
+        }
+    }
+
+    /**
+     * Marks a task of {@link #executeOrReject(Runnable)}.
+     */
+    private static final class RejectableTask implements Runnable {
+
+        private final Runnable task;
+
+        /** Whether the task has been handed to the queue, which is when its caller is told that it was accepted */
+        private volatile boolean queued;
+
+        RejectableTask(Runnable task) {
+            this.task = task;
+        }
+
+        @Override
+        public void run() {
+            task.run();
         }
     }
 }

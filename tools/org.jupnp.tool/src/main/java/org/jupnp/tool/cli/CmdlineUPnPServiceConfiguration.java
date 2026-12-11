@@ -17,6 +17,7 @@ package org.jupnp.tool.cli;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -71,6 +72,8 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
 
     private ExecutorService asyncExecutorService;
 
+    private volatile ScheduledExecutorService searchResponseScheduler;
+
     private final StreamClientConfiguration configuration;
     private final TransportConfiguration transportConfiguration;
 
@@ -96,6 +99,7 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     private void createExecutorServices() {
         mainExecutorService = new MonitoredQueueingThreadPoolExecutor("jupnptool-main", MAIN_POOL_SIZE);
         asyncExecutorService = new MonitoredQueueingThreadPoolExecutor("jupnptool-async", ASYNC_POOL_SIZE);
+        searchResponseScheduler = createSearchResponseScheduler();
     }
 
     protected ExecutorService getMainExecutorService() {
@@ -110,6 +114,11 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     @Override
     public ExecutorService getAsyncProtocolExecutor() {
         return asyncExecutorService;
+    }
+
+    @Override
+    public ScheduledExecutorService getSearchResponseScheduler() {
+        return searchResponseScheduler;
     }
 
     @Override
@@ -133,6 +142,9 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
         }
         if (asyncExecutorService != null) {
             asyncExecutorService.shutdownNow();
+        }
+        if (searchResponseScheduler != null) {
+            searchResponseScheduler.shutdownNow();
         }
     }
 

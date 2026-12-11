@@ -21,6 +21,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -113,6 +115,7 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
     private final int multicastResponsePort;
 
     private final ExecutorService defaultExecutorService;
+    private final ScheduledExecutorService searchResponseScheduler;
     private volatile ExecutorService transportExecutorService;
 
     private final DatagramProcessor datagramProcessor;
@@ -157,6 +160,7 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
         this.multicastResponsePort = multicastResponsePort;
 
         defaultExecutorService = createDefaultExecutorService();
+        searchResponseScheduler = createSearchResponseScheduler();
         transportExecutorService = createTransportExecutorService();
 
         datagramProcessor = createDatagramProcessor();
@@ -314,6 +318,11 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
     }
 
     @Override
+    public ScheduledExecutorService getSearchResponseScheduler() {
+        return searchResponseScheduler;
+    }
+
+    @Override
     public ExecutorService getSyncProtocolExecutorService() {
         return getDefaultExecutorService();
     }
@@ -348,6 +357,9 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
         logger.trace("Shutting down default executor service");
         getDefaultExecutorService().shutdownNow();
         getTransportExecutorService().shutdownNow();
+        if (searchResponseScheduler != null) {
+            searchResponseScheduler.shutdownNow();
+        }
     }
 
     protected NetworkAddressFactory createNetworkAddressFactory(int streamListenPort, int multicastResponsePort) {
@@ -384,6 +396,20 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
 
     protected ExecutorService createDefaultExecutorService() {
         return new JUPnPExecutor();
+    }
+
+    /**
+     * @return A scheduler with a single daemon thread, which is started when the first search response is delayed,
+     *         or <code>null</code> to send search responses without the random delay.
+     */
+    protected ScheduledExecutorService createSearchResponseScheduler() {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = new Thread(runnable, "jupnp-search-responses");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
     }
 
     protected ExecutorService getTransportExecutorService() {

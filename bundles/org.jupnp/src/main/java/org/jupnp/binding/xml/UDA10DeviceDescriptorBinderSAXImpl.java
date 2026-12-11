@@ -239,7 +239,12 @@ public class UDA10DeviceDescriptorBinderSAXImpl extends UDA10DeviceDescriptorBin
                     }
                     break;
                 case X_DLNACAP:
-                    getInstance().dlnaCaps = DLNACaps.valueOf(getCharacters());
+                    try {
+                        getInstance().dlnaCaps = DLNACaps.valueOf(getCharacters());
+                    } catch (InvalidValueException e) {
+                        LoggerFactory.getLogger(DeviceDescriptorBinder.class).debug("Ignoring X_DLNACAP value: {}",
+                                e.getMessage());
+                    }
                     break;
             }
         }

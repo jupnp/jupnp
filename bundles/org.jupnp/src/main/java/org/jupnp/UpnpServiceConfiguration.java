@@ -18,9 +18,11 @@ package org.jupnp;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.binding.xml.ServiceDescriptorBinder;
+import org.jupnp.model.Constants;
 import org.jupnp.model.Namespace;
 import org.jupnp.model.message.UpnpHeaders;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
@@ -195,10 +197,61 @@ public interface UpnpServiceConfiguration {
      * the device when an action or GENA subscription request to the remote device failed.
      * </p>
      *
-     * @return <code>null</code> (the default) to accept the remote device's proposed maximum age, or
-     *         <code>0</code> for unlimited age, or a value in seconds.
+     * @return <code>null</code> (the default) to accept the remote device's proposed maximum age (limited to
+     *         {@link org.jupnp.model.Constants#MAX_ADVERTISEMENT_AGE_SECONDS}), or <code>0</code> for unlimited
+     *         age, or a value in seconds.
      */
     Integer getRemoteDeviceMaxAgeSeconds();
+
+    /**
+     * Returns the maximum number of remote root devices the {@link org.jupnp.registry.Registry} will hold.
+     * <p>
+     * Any host on the network can announce any number of devices. Once this many remote devices are
+     * registered, further discovered devices are not added until registered devices expire or are removed.
+     * </p>
+     *
+     * @return The maximum number of registered remote root devices, defaults to 1000.
+     */
+    default int getRemoteDeviceMaxCount() {
+        return 1000;
+    }
+
+    /**
+     * Returns the maximum size of the descriptors of all remote devices the {@link org.jupnp.registry.Registry} will
+     * hold together.
+     * <p>
+     * Any host on the network can announce devices, and their descriptors are kept as long as the devices are
+     * registered. Once the descriptors of the registered remote devices reach this size, further discovered devices
+     * are not added until registered devices expire or are removed. The size of a device is that of its device and
+     * service descriptors, counted like {@link org.jupnp.model.Constants#MAX_DESCRIPTOR_GRAPH_BYTES} in characters,
+     * and a registered device takes up to about two bytes of heap per character. Lower this on systems with a small
+     * heap.
+     * </p>
+     *
+     * @return The maximum size of the descriptors of all registered remote devices, defaults to a sixteenth of the
+     *         maximum heap size, at least four times {@link org.jupnp.model.Constants#MAX_DESCRIPTOR_GRAPH_BYTES}
+     *         (16 MiB) and at most 256 MiB.
+     */
+    default long getRemoteDescriptorsMaxSize() {
+        // Runtime.maxMemory() is Long.MAX_VALUE if the heap has no limit
+        return Math.max(4L * Constants.MAX_DESCRIPTOR_GRAPH_BYTES,
+                Math.min(Runtime.getRuntime().maxMemory() / 16, 256L * 1024 * 1024));
+    }
+
+    /**
+     * Returns the maximum number of event subscriptions on local services the {@link org.jupnp.registry.Registry}
+     * will hold.
+     * <p>
+     * Any host on the network can subscribe any number of times. Once this many subscriptions are registered,
+     * further subscription requests of remote control points are refused until registered subscriptions expire
+     * or are cancelled.
+     * </p>
+     *
+     * @return The maximum number of registered subscriptions on local services, defaults to 1000.
+     */
+    default int getLocalSubscriptionMaxCount() {
+        return 1000;
+    }
 
     /**
      * Optional extra headers for device descriptor retrieval HTTP requests.
@@ -239,6 +292,23 @@ public interface UpnpServiceConfiguration {
      */
     default void executeInitialEvent(Runnable notification) {
         getAsyncProtocolExecutor().execute(notification);
+    }
+
+    /**
+     * Returns the scheduler which delays the responses to multicast search requests.
+     * <p>
+     * A device answers a multicast search after a random delay of up to the <em>MX</em> seconds the control point
+     * asked for (at most 120 seconds). The delay is waited on this scheduler, which then hands the response to
+     * {@link #getAsyncProtocolExecutor()}. If it is a {@link java.util.concurrent.ScheduledThreadPoolExecutor},
+     * search requests are ignored while its queue holds 256 tasks. Create it with the other executors of the
+     * configuration and shut it down in {@link #shutdown()}, which drops the responses that are still waiting.
+     * </p>
+     *
+     * @return The scheduler for the search responses, or <code>null</code> (the default) to send the search responses
+     *         without the random delay.
+     */
+    default ScheduledExecutorService getSearchResponseScheduler() {
+        return null;
     }
 
     /**

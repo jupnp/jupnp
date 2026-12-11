@@ -22,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
@@ -98,6 +101,10 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
 
     protected static final String OSGI_SERVICE_HTTP_PORT = "org.osgi.service.http.port";
 
+    // The tasks of the thread pools are triggered by messages received from the network, so their queues are bounded
+    // (same size as the queue of the DefaultUpnpServiceConfiguration executor), tasks are discarded when they are full
+    private static final int THREAD_QUEUE_SIZE = 1000;
+
     private final Logger logger = LoggerFactory.getLogger(OSGiUpnpServiceConfiguration.class);
 
     // configurable properties
@@ -116,6 +123,7 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     protected ExecutorService mainExecutorService;
     protected ExecutorService asyncExecutorService;
     protected ExecutorService remoteExecutorService;
+    private volatile ScheduledExecutorService searchResponseScheduler;
     private volatile ExecutorService transportExecutorService;
 
     protected DatagramProcessor datagramProcessor;
@@ -419,6 +427,23 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     }
 
     @Override
+    public void executeInitialEvent(Runnable notification) {
+        ExecutorService executor = getAsyncProtocolExecutor();
+        if (executor instanceof QueueingThreadPoolExecutor) {
+            // The bounded queue discards silently when it is full, the subscription must not wait for an initial
+            // event that is never going to be sent
+            ((QueueingThreadPoolExecutor) executor).executeOrReject(notification);
+        } else {
+            executor.execute(notification);
+        }
+    }
+
+    @Override
+    public ScheduledExecutorService getSearchResponseScheduler() {
+        return searchResponseScheduler;
+    }
+
+    @Override
     public ExecutorService getSyncProtocolExecutorService() {
         return getMainExecutorService();
     }
@@ -469,6 +494,9 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
         }
         if (remoteExecutorService != null) {
             remoteExecutorService.shutdownNow();
+        }
+        if (searchResponseScheduler != null) {
+            searchResponseScheduler.shutdownNow();
         }
     }
 
@@ -536,18 +564,37 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
             logger.debug("Creating remoteThreadPool without limit");
             remoteExecutorService = Executors.newCachedThreadPool();
         }
+
+        searchResponseScheduler = createSearchResponseScheduler();
     }
 
     protected ExecutorService createMainExecutorService() {
-        return QueueingThreadPoolExecutor.createInstance("upnp-main", threadPoolSize);
+        return QueueingThreadPoolExecutor.createInstance("upnp-main", threadPoolSize,
+                new LinkedBlockingQueue<>(THREAD_QUEUE_SIZE));
     }
 
     protected ExecutorService createAsyncProtocolExecutorService() {
-        return QueueingThreadPoolExecutor.createInstance("upnp-async", asyncThreadPoolSize);
+        return QueueingThreadPoolExecutor.createInstance("upnp-async", asyncThreadPoolSize,
+                new LinkedBlockingQueue<>(THREAD_QUEUE_SIZE));
     }
 
     protected ExecutorService createRemoteProtocolExecutorService() {
-        return QueueingThreadPoolExecutor.createInstance("upnp-remote", remoteThreadPoolSize);
+        return QueueingThreadPoolExecutor.createInstance("upnp-remote", remoteThreadPoolSize,
+                new LinkedBlockingQueue<>(THREAD_QUEUE_SIZE));
+    }
+
+    /**
+     * @return A scheduler with a single daemon thread, which is started when the first search response is delayed,
+     *         or <code>null</code> to send search responses without the random delay.
+     */
+    protected ScheduledExecutorService createSearchResponseScheduler() {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = new Thread(runnable, "upnp-search-responses");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.setRemoveOnCancelPolicy(true);
+        return scheduler;
     }
 
     protected void setConfigValues(Map<String, Object> properties) {

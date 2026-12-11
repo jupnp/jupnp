@@ -224,6 +224,19 @@ public interface Registry {
     void addDevice(RemoteDevice remoteDevice) throws RegistrationException;
 
     /**
+     * Called internally by the UPnP discovery protocol, with the size of the descriptors the device has been described
+     * with. It counts towards {@link UpnpServiceConfiguration#getRemoteDescriptorsMaxSize()}, a device added with
+     * {@link #addDevice(RemoteDevice)} counts as 0. The default ignores the size, for compatibility with custom
+     * registries.
+     *
+     * @throws RegistrationException If a conflict with an already registered device was detected, or if the
+     *             registry holds as many remote devices or descriptors as it may.
+     */
+    default void addDevice(RemoteDevice remoteDevice, long descriptorSize) throws RegistrationException {
+        addDevice(remoteDevice);
+    }
+
+    /**
      * Called internally by the UPnP discovery protocol.
      */
     boolean update(RemoteDeviceIdentity rdIdentity);
@@ -380,6 +393,17 @@ public interface Registry {
      * Called internally by the UPnP stack, during GENA protocol execution.
      */
     LocalGENASubscription getLocalSubscription(String subscriptionId);
+
+    /**
+     * Registers an incoming subscription if the registry has capacity. Registries that bound subscription
+     * capacity must check and add atomically. The default preserves compatibility for custom registries.
+     *
+     * @return Whether the subscription was registered.
+     */
+    default boolean addLocalSubscriptionIfCapacity(LocalGENASubscription subscription, int maxCount) {
+        addLocalSubscription(subscription);
+        return true;
+    }
 
     /**
      * Called internally by the UPnP stack, during GENA protocol execution.

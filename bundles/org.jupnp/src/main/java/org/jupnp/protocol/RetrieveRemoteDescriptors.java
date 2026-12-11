@@ -26,15 +26,18 @@ import org.jupnp.UpnpServiceConfiguration;
 import org.jupnp.binding.xml.DescriptorBindingException;
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.binding.xml.ServiceDescriptorBinder;
+import org.jupnp.model.Constants;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpHeaders;
 import org.jupnp.model.message.UpnpRequest;
+import org.jupnp.model.meta.Action;
 import org.jupnp.model.meta.Icon;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteService;
+import org.jupnp.model.meta.StateVariable;
 import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
 import org.jupnp.registry.RegistrationException;
@@ -75,6 +78,11 @@ public class RetrieveRemoteDescriptors implements Runnable {
     private static final ConcurrentHashMap<String, Boolean> activeRetrievals = new ConcurrentHashMap<>();
     protected List<UDN> errorsAlreadyLogged = new ArrayList<>();
 
+    // The actions, arguments, state variables and allowed values of the services of the device graph described so far
+    private long describedServiceItems;
+    // The size of the descriptors of the device graph retrieved so far
+    private long retrievedDescriptorSize;
+
     public RetrieveRemoteDescriptors(UpnpService upnpService, RemoteDevice rd) {
         this.upnpService = upnpService;
         this.rd = rd;
@@ -91,6 +99,18 @@ public class RetrieveRemoteDescriptors implements Runnable {
 
         // Exit if it has been discovered already, most likely because we have been waiting in the executor queue too
         // long
+        if (getUpnpService().getRegistry().getRemoteDevice(rd.getIdentity().getUdn(), true) != null) {
+            logger.trace("Exiting early, already discovered: {}", deviceURL);
+            return;
+        }
+
+        // The number of concurrent retrievals is limited, this retrieval is deferred if it can't start now
+        DescriptorRetrievalLimiter.execute(upnpService, deviceURL, () -> retrieve(deviceURL));
+    }
+
+    private void retrieve(URL deviceURL) {
+
+        // Exit if it has been discovered while this retrieval was deferred
         if (getUpnpService().getRegistry().getRemoteDevice(rd.getIdentity().getUdn(), true) != null) {
             logger.trace("Exiting early, already discovered: {}", deviceURL);
             return;
@@ -197,6 +217,11 @@ public class RetrieveRemoteDescriptors implements Runnable {
                 return;
             }
 
+            // The limits of the device graph count from this descriptor on
+            describedServiceItems = 0;
+            retrievedDescriptorSize = 0;
+            countDescriptorSize(descriptorXML);
+
             DeviceDescriptorBinder deviceDescriptorBinder = config.getDeviceDescriptorBinderUDA10();
 
             describedDevice = deviceDescriptorBinder.describe(rd, descriptorXML);
@@ -216,8 +241,9 @@ public class RetrieveRemoteDescriptors implements Runnable {
                             new DescriptorBindingException("Device service description failed: " + rd));
 
                     // Even though not all services could be described, we want to have the device in the registry.
+                    // It keeps nothing of its service descriptors, only the size of its device descriptor counts.
                     logger.debug("Adding described remote device to registry: {}", describedDevice);
-                    getUpnpService().getRegistry().addDevice(describedDevice);
+                    getUpnpService().getRegistry().addDevice(describedDevice, descriptorXML.length());
                     return;
                 }
             } else {
@@ -226,7 +252,7 @@ public class RetrieveRemoteDescriptors implements Runnable {
                 // already present or we just received the descriptor again (because we got an embedded
                 // devices' notification), it will simply update the expiration timestamp of the root
                 // device.
-                getUpnpService().getRegistry().addDevice(hydratedDevice);
+                getUpnpService().getRegistry().addDevice(hydratedDevice, retrievedDescriptorSize);
             }
         } catch (ValidationException e) {
             // Avoid error log spam each time device is discovered, errors are logged once per device.
@@ -264,6 +290,7 @@ public class RetrieveRemoteDescriptors implements Runnable {
             for (RemoteService service : filteredServices) {
                 RemoteService svc = describeService(service);
                 if (svc != null) {
+                    countServiceItems(svc);
                     describedServices.add(svc);
                 }
             }
@@ -298,6 +325,59 @@ public class RetrieveRemoteDescriptors implements Runnable {
         return currentDevice.newInstance(currentDevice.getIdentity().getUdn(), currentDevice.getVersion(),
                 currentDevice.getType(), currentDevice.getDetails(), iconDupes,
                 currentDevice.toServiceArray(describedServices), describedEmbeddedDevices);
+    }
+
+    /**
+     * Adds the actions, arguments, state variables and allowed values of a described service to those of the device
+     * graph. The device is refused, before any further service descriptor is retrieved, when the services declare
+     * more than {@link Constants#MAX_DESCRIPTOR_GRAPH_SERVICE_ITEMS} of them together.
+     */
+    private void countServiceItems(RemoteService service) throws ValidationException {
+        Action<RemoteService>[] actions = service.getActions();
+        if (actions != null) {
+            for (Action<RemoteService> action : actions) {
+                describedServiceItems += 1 + action.getArguments().length;
+            }
+        }
+        StateVariable<RemoteService>[] stateVariables = service.getStateVariables();
+        if (stateVariables != null) {
+            for (StateVariable<RemoteService> stateVariable : stateVariables) {
+                String[] allowedValues = stateVariable.getTypeDetails().getAllowedValues();
+                describedServiceItems += 1 + (allowedValues == null ? 0 : allowedValues.length);
+            }
+        }
+        if (describedServiceItems > Constants.MAX_DESCRIPTOR_GRAPH_SERVICE_ITEMS) {
+            throw new ValidationException("Validation of device graph failed, call getErrors() on exception",
+                    List.of(new ValidationError(RemoteDevice.class, "services",
+                            "Services declare more than " + Constants.MAX_DESCRIPTOR_GRAPH_SERVICE_ITEMS
+                                    + " actions, arguments, state variables and allowed values")));
+        }
+    }
+
+    /**
+     * Adds the size of a retrieved descriptor, in bytes, or in characters if it is text already, to those of the
+     * device graph. The device is refused, before the descriptor is parsed and before any further service descriptor
+     * is retrieved, when the descriptor is larger than {@link Constants#MAX_DESCRIPTOR_BYTES}, or the descriptors
+     * are larger than {@link Constants#MAX_DESCRIPTOR_GRAPH_BYTES} together.
+     */
+    private void countDescriptorSize(Object descriptor) throws ValidationException {
+        long size = 0;
+        if (descriptor instanceof byte[]) {
+            size = ((byte[]) descriptor).length;
+        } else if (descriptor instanceof String) {
+            size = ((String) descriptor).length();
+        }
+        retrievedDescriptorSize += size;
+        if (size > Constants.MAX_DESCRIPTOR_BYTES) {
+            throw new ValidationException("Validation of device graph failed, call getErrors() on exception",
+                    List.of(new ValidationError(RemoteDevice.class, "descriptors",
+                            "Descriptor is larger than " + Constants.MAX_DESCRIPTOR_BYTES + " bytes")));
+        }
+        if (retrievedDescriptorSize > Constants.MAX_DESCRIPTOR_GRAPH_BYTES) {
+            throw new ValidationException("Validation of device graph failed, call getErrors() on exception",
+                    List.of(new ValidationError(RemoteDevice.class, "descriptors", "Descriptors are larger than "
+                            + Constants.MAX_DESCRIPTOR_GRAPH_BYTES + " bytes together")));
+        }
     }
 
     protected RemoteService describeService(RemoteService service)
@@ -344,6 +424,8 @@ public class RetrieveRemoteDescriptors implements Runnable {
             logger.debug("Received service descriptor without or with invalid Content-Type: {}", descriptorURL);
             // We continue despite the invalid UPnP message because we can still hope to convert the content
         }
+
+        countDescriptorSize(serviceDescMsg.getBody());
 
         String descriptorContent = serviceDescMsg.getBodyString();
         if (descriptorContent == null || descriptorContent.isEmpty()) {

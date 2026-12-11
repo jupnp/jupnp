@@ -17,7 +17,13 @@ package org.jupnp.resources;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.jupnp.binding.xml.DescriptorBindingException;
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.binding.xml.UDA10DeviceDescriptorBinderImpl;
@@ -171,6 +177,39 @@ class UDA10DeviceDescriptorParsingTest {
                 device.normalizeURI(device.getServices()[0].getEventSubscriptionURI()).toString());
 
         assertTrue(device.isRoot());
+    }
+
+    static Stream<DeviceDescriptorBinder> getBinders() {
+        return Stream.of(new UDA10DeviceDescriptorBinderImpl(), new UDA10DeviceDescriptorBinderSAXImpl());
+    }
+
+    @ParameterizedTest
+    @MethodSource("getBinders")
+    void readDescriptorWithMaximumNumberOfDLNACaps(DeviceDescriptorBinder binder) throws Exception {
+        RemoteDevice device = readDescriptorWithDLNACaps(binder, 64);
+
+        assertEquals(64, device.getDetails().getDlnaCaps().getCaps().length);
+        assertEquals("cap-63", device.getDetails().getDlnaCaps().getCaps()[63]);
+    }
+
+    @ParameterizedTest
+    @MethodSource("getBinders")
+    void ignoreTooManyDLNACaps(DeviceDescriptorBinder binder) throws Exception {
+        RemoteDevice device = readDescriptorWithDLNACaps(binder, 65);
+
+        // Only the capabilities are left out
+        assertNull(device.getDetails().getDlnaCaps());
+        assertEquals("My Testdevice", device.getDetails().getFriendlyName());
+        assertEquals(2, device.getDetails().getDlnaDocs().length);
+        assertEquals(1, device.getEmbeddedDevices().length);
+    }
+
+    private RemoteDevice readDescriptorWithDLNACaps(DeviceDescriptorBinder binder, int entries) throws Exception {
+        String descriptor = IO.readLines(getClass().getResourceAsStream("/descriptors/device/uda10.xml"));
+        String caps = IntStream.range(0, entries).mapToObj(i -> "cap-" + i).collect(Collectors.joining(","));
+        assertTrue(descriptor.contains(">av-upload,image-upload,audio-upload<"));
+        return binder.describe(new RemoteDevice(SampleData.createRemoteDeviceIdentity()),
+                descriptor.replace(">av-upload,image-upload,audio-upload<", ">" + caps + "<"));
     }
 
     @Test

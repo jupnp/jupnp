@@ -39,6 +39,28 @@ public interface Constants {
 
     int MIN_ADVERTISEMENT_AGE_SECONDS = 1800;
 
+    // Upper bounds for what a remote device can make us keep: the longest time its advertisement is considered
+    // valid without a refresh, and the number of devices, services and icons a single device descriptor may declare
+    int MAX_ADVERTISEMENT_AGE_SECONDS = 86400;
+    int MAX_DESCRIPTOR_GRAPH_SIZE = 256;
+
+    // The number of actions, action arguments, state variables and allowed values a single service descriptor may
+    // declare, and all service descriptors of a device graph together
+    int MAX_SERVICE_DESCRIPTOR_ITEMS = 4096;
+    int MAX_DESCRIPTOR_GRAPH_SERVICE_ITEMS = 32768;
+
+    // The size of a single descriptor, and of the device descriptor and all service descriptors of a device graph
+    // together, in bytes or in characters if a descriptor is text already
+    int MAX_DESCRIPTOR_BYTES = 512 * 1024;
+    int MAX_DESCRIPTOR_GRAPH_BYTES = 4 * 1024 * 1024;
+
+    // The number of comma-separated entries of the DLNA capabilities (X_DLNACAP) of a device
+    int MAX_DLNA_CAPS = 64;
+
+    // Longest time the event subscription of a remote control point stays registered without a renewal, whatever
+    // duration it requests ("Second-infinite" included)
+    int MAX_SUBSCRIPTION_DURATION_SECONDS = 86400;
+
     // Longest URL base, service URL or icon URL a device may declare in its descriptor. These are resolved against each
     // other with java.net.URI each time they are used, which takes quadratic time for dot segments; longer URLs can't
     // be requested from most HTTP servers anyway.

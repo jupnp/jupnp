@@ -17,9 +17,12 @@ package org.jupnp.binding.staging;
 
 import java.net.URI;
 import java.net.URL;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 
+import org.jupnp.model.Constants;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.meta.Device;
@@ -68,8 +71,29 @@ public class MutableDevice {
     public MutableDevice parentDevice;
 
     public Device build(Device prototype) throws ValidationException {
+        validateGraphSize();
         // Note how all embedded devices inherit the version and baseURL of the root!
         return build(prototype, createDeviceVersion(), baseURL);
+    }
+
+    /**
+     * The descriptor is what a remote device says about itself, the device graph built from it is kept in the
+     * registry: refuse descriptors which declare more devices, services and icons than any real device has.
+     */
+    protected void validateGraphSize() throws ValidationException {
+        int size = 0;
+        Deque<MutableDevice> devices = new ArrayDeque<>();
+        devices.push(this);
+        while (!devices.isEmpty() && size <= Constants.MAX_DESCRIPTOR_GRAPH_SIZE) {
+            MutableDevice device = devices.pop();
+            size += 1 + device.services.size() + device.icons.size();
+            devices.addAll(device.embeddedDevices);
+        }
+        if (size > Constants.MAX_DESCRIPTOR_GRAPH_SIZE) {
+            throw new ValidationException("Validation of device graph failed, call getErrors() on exception",
+                    List.of(new ValidationError(getClass(), "embeddedDevices", "Descriptor declares more than "
+                            + Constants.MAX_DESCRIPTOR_GRAPH_SIZE + " devices, services and icons")));
+        }
     }
 
     public Device build(Device prototype, UDAVersion deviceVersion, URL baseURL) throws ValidationException {

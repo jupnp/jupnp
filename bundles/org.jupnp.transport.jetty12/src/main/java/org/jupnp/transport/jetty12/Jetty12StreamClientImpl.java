@@ -91,6 +91,11 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
             logger.error("Failed to instantiate HTTP client", e);
             throw new InitializationException("Failed to instantiate HTTP client", e);
         }
+
+        // Don't offer or decode compressed responses (the client registers a gzip decoder when it starts).
+        // Responses are buffered up to a maximum size, which has to limit the bytes a device sends and not
+        // what a few of them expand to.
+        httpClient.getContentDecoderFactories().clear();
     }
 
     @Override

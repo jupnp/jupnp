@@ -274,7 +274,11 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
                 }
             } else if (ELEMENT.X_DLNACAP.equals(deviceNodeChild)
                     && Descriptor.Device.DLNA_PREFIX.equals(deviceNodeChild.getPrefix())) {
-                descriptor.dlnaCaps = DLNACaps.valueOf(XMLUtil.getTextContent(deviceNodeChild));
+                try {
+                    descriptor.dlnaCaps = DLNACaps.valueOf(XMLUtil.getTextContent(deviceNodeChild));
+                } catch (InvalidValueException e) {
+                    logger.debug("Ignoring X_DLNACAP value: {}", e.getMessage());
+                }
             }
         }
     }

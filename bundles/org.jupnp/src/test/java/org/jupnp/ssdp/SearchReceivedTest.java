@@ -19,13 +19,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.UpnpService;
 import org.jupnp.data.SampleData;
 import org.jupnp.data.SampleUSNHeaders;
 import org.jupnp.mock.MockUpnpService;
+import org.jupnp.mock.MockUpnpServiceConfiguration;
 import org.jupnp.model.Constants;
 import org.jupnp.model.DiscoveryOptions;
 import org.jupnp.model.Namespace;
@@ -318,8 +328,223 @@ class SearchReceivedTest {
         }
     }
 
+    @Test
+    void receivedSearchIsAnsweredAfterRandomDelay() throws Exception {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+
+        LocalDevice localDevice = SampleData.createLocalDevice();
+        upnpService.getRegistry().addDevice(localDevice);
+
+        IncomingSearchRequest searchMsg = createRequestMessage();
+        searchMsg.getHeaders().add(UpnpHeader.Type.MAN, new MANHeader(NotificationSubtype.DISCOVER.getHeaderString()));
+        searchMsg.getHeaders().add(UpnpHeader.Type.MX, new MXHeader(1));
+        searchMsg.getHeaders().add(UpnpHeader.Type.ST, new RootDeviceHeader());
+        searchMsg.getHeaders().add(UpnpHeader.Type.HOST, new HostHeader());
+
+        // This is the only test which really waits for the delay, it is told when the reply has been sent
+        AtomicInteger delay = new AtomicInteger(-1);
+        CountDownLatch replied = new CountDownLatch(1);
+        ReceivingSearch prot = new ReceivingSearch(upnpService, searchMsg) {
+            @Override
+            protected void scheduleReply(Runnable reply, int delayMillis) {
+                delay.set(delayMillis);
+                super.scheduleReply(() -> {
+                    try {
+                        reply.run();
+                    } finally {
+                        replied.countDown();
+                    }
+                }, delayMillis);
+            }
+        };
+        prot.run();
+
+        assertTrue(delay.get() >= 0 && delay.get() < 1000, "Delay of " + delay.get() + " ms is not within MX");
+        assertTrue(replied.await(30, TimeUnit.SECONDS));
+        assertEquals(1, upnpService.getRouter().getOutgoingDatagramMessages().size());
+    }
+
+    @Test
+    void receivedSearchReleasesPendingReplyThatCannotBeScheduled() throws Exception {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+
+        LocalDevice localDevice = SampleData.createLocalDevice();
+        upnpService.getRegistry().addDevice(localDevice);
+
+        IncomingSearchRequest searchMsg = createRequestMessage();
+        searchMsg.getHeaders().add(UpnpHeader.Type.MAN, new MANHeader(NotificationSubtype.DISCOVER.getHeaderString()));
+        searchMsg.getHeaders().add(UpnpHeader.Type.MX, new MXHeader(1));
+        searchMsg.getHeaders().add(UpnpHeader.Type.ST, new RootDeviceHeader());
+        searchMsg.getHeaders().add(UpnpHeader.Type.HOST, new HostHeader());
+
+        // Fail more often than replies may be pending at the same time
+        for (int i = 0; i < 1000; i++) {
+            ReceivingSearch prot = new ReceivingSearch(upnpService, searchMsg) {
+                @Override
+                protected void scheduleReply(Runnable reply, int delayMillis) {
+                    throw new IllegalStateException("Scheduling failed");
+                }
+            };
+            assertThrows(IllegalStateException.class, prot::run);
+        }
+        assertEquals(0, upnpService.getRouter().getOutgoingDatagramMessages().size());
+
+        ReceivingSearch prot = createProtocol(upnpService, searchMsg);
+        prot.run();
+
+        assertEquals(1, upnpService.getRouter().getOutgoingDatagramMessages().size());
+    }
+
+    @Test
+    void receivedSearchIsAnsweredThroughSchedulerOfConfiguration() throws Exception {
+        List<Long> delays = new CopyOnWriteArrayList<>();
+        CountDownLatch replied = new CountDownLatch(1);
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1) {
+            @Override
+            public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+                delays.add(unit.toMillis(delay));
+                return super.schedule(command, delay, unit);
+            }
+
+            @Override
+            protected void afterExecute(Runnable runnable, Throwable throwable) {
+                super.afterExecute(runnable, throwable);
+                replied.countDown();
+            }
+        };
+        MockUpnpService upnpService = createUpnpService(() -> scheduler);
+        try {
+            new ReceivingSearch(upnpService, createRootDeviceSearch()).run();
+
+            assertEquals(1, delays.size());
+            assertTrue(delays.get(0) >= 0 && delays.get(0) < 1000,
+                    "Delay of " + delays.get(0) + " ms is not within MX");
+            assertTrue(replied.await(30, TimeUnit.SECONDS));
+            assertEquals(1, upnpService.getRouter().getOutgoingDatagramMessages().size());
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void receivedSearchIsAnsweredWithoutDelayWithoutScheduler() throws Exception {
+        MockUpnpService upnpService = createUpnpService(() -> null);
+
+        new ReceivingSearch(upnpService, createRootDeviceSearch()).run();
+
+        // The protocol executor of the mock configuration runs the reply on the calling thread
+        assertEquals(1, upnpService.getRouter().getOutgoingDatagramMessages().size());
+    }
+
+    @Test
+    void receivedSearchIsDroppedWhenSchedulerHasBeenShutDown() throws Exception {
+        MockUpnpService upnpService = createUpnpService(new MockUpnpServiceConfiguration());
+        ScheduledExecutorService scheduler = upnpService.getConfiguration().getSearchResponseScheduler();
+        assertNotNull(scheduler);
+
+        upnpService.getConfiguration().shutdown();
+        assertTrue(scheduler.isShutdown());
+
+        ReceivingSearch prot = new ReceivingSearch(upnpService, createRootDeviceSearch());
+        assertDoesNotThrow(prot::run);
+        assertEquals(0, upnpService.getRouter().getOutgoingDatagramMessages().size());
+    }
+
+    @Test
+    void receivedSearchIsDroppedWhenTooManyRepliesArePending() throws Exception {
+        AtomicReference<ScheduledThreadPoolExecutor> scheduler = new AtomicReference<>(
+                new ScheduledThreadPoolExecutor(1));
+        MockUpnpService upnpService = createUpnpService(scheduler::get);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            // The replies stay in the queue as long as the only thread of the scheduler is busy
+            blockThread(scheduler.get(), release);
+            for (int i = 0; i < 256; i++) {
+                new ReceivingSearch(upnpService, createRootDeviceSearch()).run();
+            }
+            assertEquals(256, scheduler.get().getQueue().size());
+
+            new ReceivingSearch(upnpService, createRootDeviceSearch()).run();
+            assertEquals(256, scheduler.get().getQueue().size());
+
+            // Nothing remains pending when the scheduler is shut down, a configuration which is started again
+            // creates a new one
+            scheduler.get().shutdownNow();
+            assertEquals(0, scheduler.get().getQueue().size());
+            scheduler.set(new ScheduledThreadPoolExecutor(1));
+            blockThread(scheduler.get(), release);
+
+            new ReceivingSearch(upnpService, createRootDeviceSearch()).run();
+            assertEquals(1, scheduler.get().getQueue().size());
+            assertEquals(0, upnpService.getRouter().getOutgoingDatagramMessages().size());
+        } finally {
+            release.countDown();
+            scheduler.get().shutdownNow();
+        }
+    }
+
+    /**
+     * Occupies the only thread of the scheduler until the latch is released.
+     */
+    private static void blockThread(ScheduledThreadPoolExecutor scheduler, CountDownLatch release)
+            throws InterruptedException {
+        CountDownLatch blocked = new CountDownLatch(1);
+        scheduler.execute(() -> {
+            blocked.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(blocked.await(30, TimeUnit.SECONDS));
+    }
+
+    /**
+     * @param scheduler Supplies the search response scheduler of the configuration.
+     * @return A started service with a registered local device.
+     */
+    private static MockUpnpService createUpnpService(Supplier<ScheduledExecutorService> scheduler) throws Exception {
+        return createUpnpService(new MockUpnpServiceConfiguration() {
+            @Override
+            public ScheduledExecutorService getSearchResponseScheduler() {
+                return scheduler.get();
+            }
+        });
+    }
+
+    /**
+     * @return A started service with a registered local device.
+     */
+    private static MockUpnpService createUpnpService(MockUpnpServiceConfiguration configuration) throws Exception {
+        MockUpnpService upnpService = new MockUpnpService(configuration);
+        upnpService.startup();
+        upnpService.getRegistry().addDevice(SampleData.createLocalDevice());
+        return upnpService;
+    }
+
+    private IncomingSearchRequest createRootDeviceSearch() throws UnknownHostException {
+        IncomingSearchRequest searchMsg = createRequestMessage();
+        searchMsg.getHeaders().add(UpnpHeader.Type.MAN, new MANHeader(NotificationSubtype.DISCOVER.getHeaderString()));
+        searchMsg.getHeaders().add(UpnpHeader.Type.MX, new MXHeader(1));
+        searchMsg.getHeaders().add(UpnpHeader.Type.ST, new RootDeviceHeader());
+        searchMsg.getHeaders().add(UpnpHeader.Type.HOST, new HostHeader());
+        return searchMsg;
+    }
+
+    /**
+     * The reply to a search is sent after a random delay of up to MX seconds. The tests don't wait for it, the reply
+     * is sent before the protocol returns.
+     */
     protected ReceivingSearch createProtocol(UpnpService upnpService, IncomingSearchRequest searchMsg) {
-        return new ReceivingSearch(upnpService, searchMsg);
+        return new ReceivingSearch(upnpService, searchMsg) {
+            @Override
+            protected void scheduleReply(Runnable reply, int delayMillis) {
+                reply.run();
+            }
+        };
     }
 
     protected void assertSearchResponseBasics(Namespace namespace, UpnpMessage msg, LocalDevice rootDevice) {

@@ -223,11 +223,16 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void addDevice(RemoteDevice remoteDevice) {
+        addDevice(remoteDevice, 0);
+    }
+
+    @Override
+    public void addDevice(RemoteDevice remoteDevice, long descriptorSize) {
         remoteItemsLock.writeLock().lock();
         try {
             localItemsLock.readLock().lock();
             try {
-                remoteItems.add(remoteDevice);
+                remoteItems.add(remoteDevice, descriptorSize);
             } finally {
                 localItemsLock.readLock().unlock();
             }
@@ -535,6 +540,16 @@ public class RegistryImpl implements Registry {
     }
 
     @Override
+    public boolean addLocalSubscriptionIfCapacity(LocalGENASubscription subscription, int maxCount) {
+        localItemsLock.writeLock().lock();
+        try {
+            return localItems.getSubscriptionItems().size() < maxCount && localItems.addSubscription(subscription);
+        } finally {
+            localItemsLock.writeLock().unlock();
+        }
+    }
+
+    @Override
     public boolean updateLocalSubscription(LocalGENASubscription subscription) {
         localItemsLock.writeLock().lock();
         try {
@@ -575,6 +590,15 @@ public class RegistryImpl implements Registry {
                 return false;
             }
             return remoteItems.addSubscription(subscription);
+        } finally {
+            remoteItemsLock.writeLock().unlock();
+        }
+    }
+
+    boolean removeRemoteSubscriptionIfCurrent(RegistryItem<String, RemoteGENASubscription> expected) {
+        remoteItemsLock.writeLock().lock();
+        try {
+            return remoteItems.removeSubscriptionIfCurrent(expected);
         } finally {
             remoteItemsLock.writeLock().unlock();
         }

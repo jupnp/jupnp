@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.jupnp.model.Constants;
 import org.jupnp.model.ExpirationDetails;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.RemoteGENASubscription;
@@ -62,11 +63,26 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
      */
     @Override
     void add(final RemoteDevice device) {
+        add(device, 0);
+    }
+
+    /**
+     * Adds the given remote device like {@link #add(RemoteDevice)}, its descriptors have the given size.
+     */
+    void add(final RemoteDevice device, long descriptorSize) {
 
         if (update(device.getIdentity())) {
             logger.trace("Ignoring addition, device already registered: {}", device);
             return;
         }
+
+        // Anybody on the network can announce devices, don't keep any number of them
+        if (registry.getConfiguration() != null
+                && getDeviceItems().size() >= registry.getConfiguration().getRemoteDeviceMaxCount()) {
+            throw new RegistrationException("Maximum number of remote devices registered ("
+                    + registry.getConfiguration().getRemoteDeviceMaxCount() + "), not adding: " + device);
+        }
+        checkDescriptorSize(device, descriptorSize);
 
         Resource[] resources = getResources(device);
 
@@ -83,19 +99,12 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
             logger.trace("Added remote device resource: {}", validatedResource);
         }
 
-        // Override the device's maximum age if configured (systems without multicast support)
-        Integer maxAgeSeconds = null;
-        if (registry.getConfiguration() != null) {
-            maxAgeSeconds = registry.getConfiguration().getRemoteDeviceMaxAgeSeconds();
-        }
-        if (maxAgeSeconds == null) {
-            maxAgeSeconds = device.getIdentity().getMaxAgeSeconds();
-        }
-
-        RegistryItem item = new RegistryItem(device.getIdentity().getUdn(), device, maxAgeSeconds);
+        RegistryItem item = new RegistryItem(device.getIdentity().getUdn(), device,
+                getMaxAgeSeconds(device.getIdentity()));
         logger.trace("Adding hydrated remote device to registry with {} seconds expiration: {}",
                 item.getExpirationDetails().getMaxAgeSeconds(), device);
         getDeviceItems().add(item);
+        setDescriptorSize(device.getIdentity().getUdn(), descriptorSize);
 
         if (logger.isTraceEnabled()) {
             StringBuilder sb = new StringBuilder();
@@ -147,12 +156,9 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
                 registeredRemoteDevice = registeredRemoteDevice.getRoot();
             }
 
-            // Override the device's maximum age if configured (systems without multicast support)
             final RegistryItem<UDN, RemoteDevice> item = new RegistryItem<>(
                     registeredRemoteDevice.getIdentity().getUdn(), registeredRemoteDevice,
-                    registry.getConfiguration().getRemoteDeviceMaxAgeSeconds() != null
-                            ? registry.getConfiguration().getRemoteDeviceMaxAgeSeconds()
-                            : rdIdentity.getMaxAgeSeconds());
+                    getMaxAgeSeconds(rdIdentity));
 
             logger.trace("Updating expiration of: {}", registeredRemoteDevice);
             getDeviceItems().remove(item);
@@ -168,6 +174,27 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
 
         }
         return false;
+    }
+
+    /**
+     * @return The seconds after which the device with the given identity expires, unless it is refreshed.
+     */
+    protected int getMaxAgeSeconds(RemoteDeviceIdentity rdIdentity) {
+        // Override the device's maximum age if configured (systems without multicast support)
+        Integer maxAgeSeconds = null;
+        if (registry.getConfiguration() != null) {
+            maxAgeSeconds = registry.getConfiguration().getRemoteDeviceMaxAgeSeconds();
+        }
+        if (maxAgeSeconds == null) {
+            // The device's own proposal is whatever its advertisement said, it must not keep the device
+            // registered for an unlimited (or practically unlimited) time after its last advertisement
+            maxAgeSeconds = rdIdentity.getMaxAgeSeconds();
+            if (maxAgeSeconds == ExpirationDetails.UNLIMITED_AGE
+                    || maxAgeSeconds > Constants.MAX_ADVERTISEMENT_AGE_SECONDS) {
+                maxAgeSeconds = Constants.MAX_ADVERTISEMENT_AGE_SECONDS;
+            }
+        }
+        return maxAgeSeconds;
     }
 
     /**
@@ -223,6 +250,7 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
 
             // Finally, remove the device from the registry
             getDeviceItems().remove(new RegistryItem<>(registeredDevice.getIdentity().getUdn()));
+            setDescriptorSize(registeredDevice.getIdentity().getUdn(), 0);
 
             return true;
         }
@@ -271,16 +299,34 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
 
         // Renew outgoing subscriptions
         Set<RemoteGENASubscription> expiredOutgoingSubscriptions = new HashSet<>();
+        List<RegistryItem<String, RemoteGENASubscription>> lostOutgoingSubscriptions = new ArrayList<>();
         for (RegistryItem<String, RemoteGENASubscription> item : getSubscriptionItems()) {
             ExpirationDetails expirationDetails = item.getExpirationDetails();
-            if (expirationDetails.getRenewAttempts() < 1 && expirationDetails.hasExpired(true)) {
-                expiredOutgoingSubscriptions.add(item.getItem());
-                expirationDetails.renewAttempted();
+            if (expirationDetails.getRenewAttempts() < 1) {
+                if (expirationDetails.hasExpired(true)) {
+                    if (expirationDetails.hasExpired(false)) {
+                        // Already overdue (e.g. the registry was paused), the renewal still gets the full duration
+                        // to complete before the subscription is given up below
+                        expirationDetails.stampLastRefresh();
+                    }
+                    expiredOutgoingSubscriptions.add(item.getItem());
+                    expirationDetails.renewAttempted();
+                }
+            } else if (expirationDetails.hasExpired(false)) {
+                // The renewal is only queued here and either replaces or removes the item when it is executed. It
+                // did neither (e.g. the executor discarded it) and the remote service has dropped the subscription.
+                // Ending it is queued as well, so it is repeated after another duration if that was not executed
+                lostOutgoingSubscriptions.add(item);
+                expirationDetails.stampLastRefresh();
             }
         }
         for (RemoteGENASubscription subscription : expiredOutgoingSubscriptions) {
             logger.trace("Renewing outgoing subscription: {}", subscription);
             renewOutgoingSubscription(subscription);
+        }
+        for (RegistryItem<String, RemoteGENASubscription> item : lostOutgoingSubscriptions) {
+            logger.trace("Ending outgoing subscription, not renewed before it expired: {}", item.getItem());
+            endLostOutgoingSubscription(item);
         }
     }
 
@@ -315,5 +361,58 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
 
     protected void renewOutgoingSubscription(final RemoteGENASubscription subscription) {
         registry.executeAsyncProtocol(registry.getProtocolFactory().createSendingRenewal(subscription));
+    }
+
+    private void endLostOutgoingSubscription(RegistryItem<String, RemoteGENASubscription> expected) {
+        // If the executor discards this task, maintenance will schedule it again. A successful renewal replaces
+        // the registry item, so this task must remove only the exact expired item it was scheduled for.
+        registry.getConfiguration().getRemoteListenerExecutor().execute(() -> {
+            if (registry.removeRemoteSubscriptionIfCurrent(expected)) {
+                expected.getItem().end(CancelReason.RENEWAL_FAILED, null);
+            }
+        });
+    }
+
+    boolean removeSubscriptionIfCurrent(RegistryItem<String, RemoteGENASubscription> expected) {
+        Iterator<RegistryItem<String, RemoteGENASubscription>> items = getSubscriptionItems().iterator();
+        while (items.hasNext()) {
+            if (items.next() == expected) {
+                items.remove();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /* ############################################################################################################ */
+
+    // The size of the descriptors of each registered remote root device, and of all of them
+    private final Map<UDN, Long> descriptorSizes = new HashMap<>();
+    private long descriptorSizeTotal;
+
+    /**
+     * Refuses a device whose descriptors don't fit into
+     * {@link org.jupnp.UpnpServiceConfiguration#getRemoteDescriptorsMaxSize()} together with those of the registered
+     * devices. The size of a registered device with the same UDN is replaced, not counted twice. A device added
+     * without a size is not limited.
+     */
+    private void checkDescriptorSize(RemoteDevice device, long descriptorSize) throws RegistrationException {
+        if (descriptorSize <= 0 || registry.getConfiguration() == null) {
+            return;
+        }
+        long maxSize = registry.getConfiguration().getRemoteDescriptorsMaxSize();
+        if (descriptorSizeTotal - descriptorSizes.getOrDefault(device.getIdentity().getUdn(), 0L)
+                + descriptorSize > maxSize) {
+            throw new RegistrationException(
+                    "Maximum size of remote device descriptors registered (" + maxSize + "), not adding: " + device);
+        }
+    }
+
+    /**
+     * Sets the size of the descriptors of the registered root device with the given UDN, 0 when it is removed.
+     */
+    private void setDescriptorSize(UDN udn, long descriptorSize) {
+        Long previous = descriptorSize > 0 ? descriptorSizes.put(udn, descriptorSize) : descriptorSizes.remove(udn);
+        descriptorSizeTotal += descriptorSize - (previous == null ? 0 : previous);
     }
 }
