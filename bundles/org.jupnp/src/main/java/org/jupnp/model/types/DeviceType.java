@@ -35,8 +35,10 @@ public class DeviceType {
 
     public static final String UNKNOWN = "UNKNOWN";
 
-    public static final Pattern PATTERN = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):device:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+    // DOTALL: the trailing ".*" must also consume line terminators, otherwise matches() fails after the version
+    // number and backtracks over all of its digits (quadratic for a long run of digits)
+    public static final Pattern PATTERN = Pattern.compile(
+            "urn:(" + Constants.REGEX_NAMESPACE + "):device:(" + Constants.REGEX_TYPE + "):([0-9]+).*", Pattern.DOTALL);
 
     private static final Pattern PATTERN_WHITESPACE = Pattern.compile("\\s");
     private static final Pattern PATTERN_NAMESPACE = Pattern.compile(Constants.REGEX_NAMESPACE);
@@ -105,7 +107,8 @@ public class DeviceType {
 
             // TODO: UPNP VIOLATION: Escient doesn't provide any device type token
             // urn:schemas-upnp-org:device::1
-            matcher = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):device::([0-9]+).*").matcher(s);
+            matcher = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):device::([0-9]+).*", Pattern.DOTALL)
+                    .matcher(s);
             if (matcher.matches() && matcher.groupCount() >= 2) {
                 SpecificationViolationReporter.report("No device type token, defaulting to " + UNKNOWN + ": " + s);
                 return new DeviceType(matcher.group(1), UNKNOWN, Integer.parseInt(matcher.group(2)));
@@ -113,7 +116,8 @@ public class DeviceType {
 
             // TODO: UPNP VIOLATION: EyeTV Netstream uses colons in device type token
             // urn:schemas-microsoft-com:service:pbda:tuner:1
-            matcher = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):device:(.+?):([0-9]+).*").matcher(s);
+            matcher = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):device:(.+?):([0-9]+).*", Pattern.DOTALL)
+                    .matcher(s);
             if (matcher.matches() && matcher.groupCount() >= 3) {
                 String cleanToken = matcher.group(2).replaceAll("[^a-zA-Z_0-9\\-]", "-");
                 SpecificationViolationReporter.report("Replacing invalid device type token '{}' with: {}",

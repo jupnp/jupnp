@@ -27,7 +27,7 @@ import org.jupnp.model.Constants;
 public class MaxAgeHeader extends UpnpHeader<Integer> {
 
     // UDA 1.1 expands on the rules in UDA 1.0 and clearly says that anything but max-age has to be ignored
-    public static final Pattern MAX_AGE_REGEX = Pattern.compile(".*max-age\\s*=\\s*([0-9]+).*");
+    public static final Pattern MAX_AGE_REGEX = Pattern.compile(".*max-age\\s*=\\s*([0-9]+).*", Pattern.DOTALL);
 
     public MaxAgeHeader(Integer maxAge) {
         setValue(maxAge);

@@ -32,7 +32,7 @@ public class UDADeviceType extends DeviceType {
     // This pattern also accepts decimal versions, not only integers (as would be required by UDA), but cuts off
     // fractions
     public static final Pattern PATTERN = Pattern
-            .compile("urn:" + DEFAULT_NAMESPACE + ":device:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+            .compile("urn:" + DEFAULT_NAMESPACE + ":device:(" + Constants.REGEX_TYPE + "):([0-9]+).*", Pattern.DOTALL);
 
     public UDADeviceType(String type) {
         super(DEFAULT_NAMESPACE, type, 1);

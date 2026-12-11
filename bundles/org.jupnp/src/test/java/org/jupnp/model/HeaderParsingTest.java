@@ -153,6 +153,18 @@ class HeaderParsingTest {
     }
 
     @Test
+    void parseLocationHeaderWithOtherScheme() {
+        LocationHeader header = new LocationHeader();
+        assertThrows(InvalidHeaderException.class, () -> header.setString("file:///foo/desc.xml"));
+        assertThrows(InvalidHeaderException.class, () -> header.setString("jar:file:/foo.jar!/desc.xml"));
+        assertThrows(InvalidHeaderException.class, () -> header.setString("ftp://10.0.0.1/desc.xml"));
+        assertNull(UpnpHeader.newInstance(UpnpHeader.Type.LOCATION, "x1:x"));
+
+        header.setString("HTTP://10.0.0.1:8080/desc.xml");
+        assertEquals("http://10.0.0.1:8080/desc.xml", header.getValue().toString());
+    }
+
+    @Test
     void parseInvalidMANHeader() {
         MANHeader header = new MANHeader("abc");
         assertThrows(InvalidHeaderException.class, () -> header.setString("\"foo.bar\"; ns = baz"));

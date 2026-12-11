@@ -33,12 +33,16 @@ import org.jupnp.util.SpecificationViolationReporter;
  */
 public class ServiceType {
 
-    public static final Pattern PATTERN = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+    // DOTALL: the trailing ".*" must also consume line terminators, otherwise matches() fails after the version
+    // number and backtracks over all of its digits (quadratic for a long run of digits)
+    public static final Pattern PATTERN = Pattern.compile(
+            "urn:(" + Constants.REGEX_NAMESPACE + "):service:(" + Constants.REGEX_TYPE + "):([0-9]+).*",
+            Pattern.DOTALL);
 
     // Note: 'serviceId' vs. 'service'
-    public static final Pattern BROKEN_PATTERN = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+    public static final Pattern BROKEN_PATTERN = Pattern.compile(
+            "urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(" + Constants.REGEX_TYPE + "):([0-9]+).*",
+            Pattern.DOTALL);
 
     private static final Pattern PATTERN_WHITESPACE = Pattern.compile("\\s");
     private static final Pattern PATTERN_NAMESPACE = Pattern.compile(Constants.REGEX_NAMESPACE);
@@ -116,7 +120,9 @@ public class ServiceType {
 
             // TODO: UPNP VIOLATION: EyeTV Netstream uses colons in service type token
             // urn:schemas-microsoft-com:service:pbda:tuner:1
-            matcher = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(.+?):([0-9]+).*").matcher(s);
+            matcher = Pattern
+                    .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(.+?):([0-9]+).*", Pattern.DOTALL)
+                    .matcher(s);
             if (matcher.matches() && matcher.groupCount() >= 3) {
                 String cleanToken = matcher.group(2).replaceAll("[^a-zA-Z_0-9\\-]", "-");
                 SpecificationViolationReporter.report("Replacing invalid service type token '{}' with: {}",
@@ -127,7 +133,9 @@ public class ServiceType {
             // TODO: UPNP VIOLATION: Ceyton InfiniTV uses colons in service type token and 'serviceId' instead of
             // 'service'
             // urn:schemas-opencable-com:serviceId:dri2:debug:1
-            matcher = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(.+?):([0-9]+).*").matcher(s);
+            matcher = Pattern
+                    .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(.+?):([0-9]+).*", Pattern.DOTALL)
+                    .matcher(s);
             if (matcher.matches() && matcher.groupCount() >= 3) {
                 String cleanToken = matcher.group(2).replaceAll("[^a-zA-Z_0-9\\-]", "-");
                 SpecificationViolationReporter.report("Replacing invalid service type token '{}' with: {}",

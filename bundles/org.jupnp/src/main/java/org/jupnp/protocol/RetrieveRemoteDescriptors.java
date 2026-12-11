@@ -70,7 +70,9 @@ public class RetrieveRemoteDescriptors implements Runnable {
     private final UpnpService upnpService;
     private RemoteDevice rd;
 
-    private static final ConcurrentHashMap<URL, Boolean> activeRetrievals = new ConcurrentHashMap<>();
+    // Keyed by the external form of the descriptor URL, not by the URL itself: URL#hashCode() and URL#equals()
+    // resolve the host name, which is chosen by the remote device, with a blocking name service lookup.
+    private static final ConcurrentHashMap<String, Boolean> activeRetrievals = new ConcurrentHashMap<>();
     protected List<UDN> errorsAlreadyLogged = new ArrayList<>();
 
     public RetrieveRemoteDescriptors(UpnpService upnpService, RemoteDevice rd) {
@@ -98,7 +100,8 @@ public class RetrieveRemoteDescriptors implements Runnable {
         // if we retrieve it once, we have the hydrated device. There is no different outcome
         // processing this several times concurrently.
 
-        if (activeRetrievals.putIfAbsent(deviceURL, Boolean.TRUE) != null) {
+        String retrievalKey = deviceURL.toExternalForm();
+        if (activeRetrievals.putIfAbsent(retrievalKey, Boolean.TRUE) != null) {
             logger.trace("Exiting early, active retrieval for URL already in progress: {}", deviceURL);
             return;
         }
@@ -108,7 +111,7 @@ public class RetrieveRemoteDescriptors implements Runnable {
         } catch (RouterException e) {
             logger.warn("Descriptor retrieval failed: {}", deviceURL, e);
         } finally {
-            activeRetrievals.remove(deviceURL);
+            activeRetrievals.remove(retrievalKey);
         }
     }
 
@@ -393,6 +396,6 @@ public class RetrieveRemoteDescriptors implements Runnable {
         if (rd == null) {
             throw new IllegalArgumentException("RemoteDevice must not be null!");
         }
-        return activeRetrievals.containsKey(rd.getIdentity().getDescriptorURL());
+        return activeRetrievals.containsKey(rd.getIdentity().getDescriptorURL().toExternalForm());
     }
 }

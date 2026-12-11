@@ -39,6 +39,11 @@ public interface Constants {
 
     int MIN_ADVERTISEMENT_AGE_SECONDS = 1800;
 
+    // Longest URL base, service URL or icon URL a device may declare in its descriptor. These are resolved against each
+    // other with java.net.URI each time they are used, which takes quadratic time for dot segments; longer URLs can't
+    // be requested from most HTTP servers anyway.
+    int MAX_DESCRIPTOR_URL_LENGTH = 8192;
+
     // Parsing rules for: deviceType, serviceType, serviceId (UDA 1.0, section 2.5)
 
     // TODO: UPNP VIOLATION: Microsoft Windows Media Player Sharing 4.0, X_MS_MediaReceiverRegistrar service has type

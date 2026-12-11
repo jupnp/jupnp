@@ -19,7 +19,6 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -88,7 +87,7 @@ public class ModelUtil {
         if (ANDROID_RUNTIME) {
             return name != null && !name.isEmpty();
         }
-        return name != null && !name.isEmpty() && !name.toLowerCase(Locale.ENGLISH).startsWith("xml")
+        return name != null && !name.isEmpty() && !name.regionMatches(true, 0, "xml", 0, 3)
                 && name.matches(Constants.REGEX_UDA_NAME);
     }
 

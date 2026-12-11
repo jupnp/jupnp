@@ -226,14 +226,16 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
             if (ELEMENT.name.equals(argumentNodeChild)) {
                 actionArgument.name = XMLUtil.getTextContent(argumentNodeChild);
             } else if (ELEMENT.direction.equals(argumentNodeChild)) {
+                // Compared, not converted to upper case: the text can have any length
                 String directionString = XMLUtil.getTextContent(argumentNodeChild);
-                try {
-                    actionArgument.direction = ActionArgument.Direction
-                            .valueOf(directionString.toUpperCase(Locale.ENGLISH));
-                } catch (IllegalArgumentException e) {
-                    // TODO: UPNP VIOLATION: Pelco SpectraIV-IP uses illegal value INOUT
-                    SpecificationViolationReporter.report("Invalid action argument direction, assuming 'IN': {}",
-                            directionString);
+                if (ActionArgument.Direction.OUT.name().equalsIgnoreCase(directionString)) {
+                    actionArgument.direction = ActionArgument.Direction.OUT;
+                } else {
+                    if (!ActionArgument.Direction.IN.name().equalsIgnoreCase(directionString)) {
+                        // TODO: UPNP VIOLATION: Pelco SpectraIV-IP uses illegal value INOUT
+                        SpecificationViolationReporter.report("Invalid action argument direction, assuming 'IN': {}",
+                                directionString);
+                    }
                     actionArgument.direction = ActionArgument.Direction.IN;
                 }
             } else if (ELEMENT.relatedStateVariable.equals(argumentNodeChild)) {
@@ -265,8 +267,7 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
     public void hydrateStateVariable(MutableStateVariable stateVariable, Element stateVariableElement) {
 
         stateVariable.eventDetails = new StateVariableEventDetails(
-                stateVariableElement.getAttribute("sendEvents") != null && stateVariableElement
-                        .getAttribute(ATTRIBUTE.sendEvents.toString()).toUpperCase(Locale.ENGLISH).equals("YES"));
+                "YES".equalsIgnoreCase(stateVariableElement.getAttribute(ATTRIBUTE.sendEvents.toString())));
 
         NodeList stateVariableChildren = stateVariableElement.getChildNodes();
         for (int i = 0; i < stateVariableChildren.getLength(); i++) {

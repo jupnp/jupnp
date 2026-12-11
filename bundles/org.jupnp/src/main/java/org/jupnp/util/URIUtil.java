@@ -73,7 +73,7 @@ public class URIUtil {
             throw new IllegalArgumentException("Base URL is null and given URI is not absolute");
         } else if (base == null && relativeOrNot.isAbsolute()) {
             try {
-                return relativeOrNot.toURL();
+                return toHttpURL(relativeOrNot);
             } catch (Exception e) {
                 throw new IllegalArgumentException("Base URL was null and given URI can't be converted to URL");
             }
@@ -82,7 +82,7 @@ public class URIUtil {
                 assert base != null;
                 URI baseURI = base.toURI();
                 URI absoluteURI = createAbsoluteURI(baseURI, relativeOrNot);
-                return absoluteURI.toURL();
+                return toHttpURL(absoluteURI);
             } catch (Exception e) {
                 throw new IllegalArgumentException("Base URL is not an URI, or can't create absolute URI (null?), "
                         + "or absolute URI can not be converted to URL", e);
@@ -92,7 +92,7 @@ public class URIUtil {
 
     public static URL createAbsoluteURL(URI base, URI relativeOrNot) throws IllegalArgumentException {
         try {
-            return createAbsoluteURI(base, relativeOrNot).toURL();
+            return toHttpURL(createAbsoluteURI(base, relativeOrNot));
         } catch (Exception e) {
             throw new IllegalArgumentException("Absolute URI can not be converted to URL", e);
         }
@@ -184,6 +184,46 @@ public class URIUtil {
         } catch (MalformedURLException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * Converts the URI of a UPnP resource (descriptor, control, eventing, icon) into a URL. Such a URI is usually
+     * text that a remote peer has sent and UPnP resources are retrieved with HTTP, so any other scheme is rejected
+     * <em>before</em> <code>java.net.URL</code> looks up its handler. That lookup would accept <code>file:</code>,
+     * <code>jar:</code> or <code>ftp:</code>, and it asks the JVM-wide {@link java.net.URLStreamHandlerFactory} for
+     * every scheme it doesn't know. In an OSGi framework this is a query of the service registry, which the
+     * framework might keep for every scheme it was asked for.
+     *
+     * @param uri An absolute URI
+     * @return The URL, its protocol is HTTP (or HTTPS)
+     * @throws MalformedURLException If the URI has another scheme or can't be converted
+     * @throws IllegalArgumentException If the URI is not absolute
+     */
+    public static URL toHttpURL(URI uri) throws MalformedURLException {
+        if (uri.isAbsolute() && !isHttpScheme(uri.getScheme())) {
+            throw new MalformedURLException("not an HTTP URL, unsupported protocol: " + uri.getScheme());
+        }
+        return uri.toURL();
+    }
+
+    /**
+     * Same as {@link #toHttpURL(URI)}, for text that is not necessarily a valid URI (<code>LOCATION</code> header,
+     * <code>URLBase</code> element).
+     *
+     * @throws MalformedURLException If the string is not an HTTP (or HTTPS) URL
+     */
+    public static URL toHttpURL(String url) throws MalformedURLException {
+        // java.net.URL ignores surrounding whitespace
+        String s = url.trim();
+        int schemeEnd = s.indexOf(':');
+        if (schemeEnd == -1 || !isHttpScheme(s.substring(0, schemeEnd))) {
+            throw new MalformedURLException("not an HTTP URL: " + url);
+        }
+        return new URL(s);
+    }
+
+    private static boolean isHttpScheme(String scheme) {
+        return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
     }
 
     public static URI toURI(URL url) {

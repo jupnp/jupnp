@@ -185,4 +185,21 @@ class UDA10DeviceDescriptorParsingTest {
                 new MockUpnpService().getConfiguration().getNamespace().getResources(device));
         SampleDeviceRoot.assertMatch(device, SampleData.createRemoteDevice());
     }
+
+    @Test
+    void readUDA10DescriptorWithURLBaseOfOtherScheme() throws Exception {
+        String descriptorXml = IO.readLines(getClass().getResourceAsStream("/descriptors/device/uda10_withbase.xml"));
+        RemoteDevice device = new RemoteDevice(SampleData.createRemoteDeviceIdentity());
+
+        for (DeviceDescriptorBinder binder : new DeviceDescriptorBinder[] { new UDA10DeviceDescriptorBinderImpl(),
+                new UDA10DeviceDescriptorBinderSAXImpl() }) {
+            assertNotNull(binder.describe(device, descriptorXml).getDetails().getBaseURL());
+            for (String urlBase : new String[] { "file:///someotherbase/", "jar:file:/foo.jar!/", "x1:x" }) {
+                assertThrows(DescriptorBindingException.class,
+                        () -> binder.describe(device,
+                                descriptorXml.replace("http://127.0.0.1:0/someotherbase/MY-DEVICE-123/", urlBase)),
+                        urlBase);
+            }
+        }
+    }
 }
