@@ -112,6 +112,11 @@ public abstract class ServletUpnpStream extends UpnpStream {
         Enumeration<String> headerNames = getRequest().getHeaderNames();
         while (headerNames.hasMoreElements()) {
             String headerName = headerNames.nextElement();
+            if (headers.containsKey(headerName)) {
+                // Some containers enumerate each spelling of a header name (e.g. "soapaction" and "SOAPACTION")
+                // separately, while getHeaders() is case-insensitive and has already returned all of its values
+                continue;
+            }
             Enumeration<String> headerValues = getRequest().getHeaders(headerName);
             while (headerValues.hasMoreElements()) {
                 String headerValue = headerValues.nextElement();

@@ -21,7 +21,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -152,6 +155,23 @@ public abstract class StreamServerClientTest {
         assertEquals(responseMessage.getOperation().getStatusCode(), 404);
         assertFalse(responseMessage.hasBody());
         assertFalse(lastExecutedServerProtocol.isComplete);
+    }
+
+    @Test
+    void headerNameInDifferentCases() throws Exception {
+        String request = "GET " + OKEmptyResponse.PATH + " HTTP/1.1\r\n" + "Host: " + TEST_HOST + ":" + TEST_PORT
+                + "\r\n" + "Connection: close\r\n" + "X-Test: a\r\n" + "x-test: b\r\n" + "X-TEST: c\r\n" + "\r\n";
+        try (Socket socket = new Socket(TEST_HOST, TEST_PORT)) {
+            socket.setSoTimeout((int) clientTimeoutMillis);
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            socket.getInputStream().readAllBytes();
+        }
+
+        assertNotNull(lastExecutedServerProtocol, "lastExecutedServerProtocol");
+        assertTrue(lastExecutedServerProtocol.isComplete);
+        // Every header line must be stored exactly once, regardless of the case of its name
+        assertEquals(List.of("a", "b", "c"), lastExecutedServerProtocol.getInputMessage().getHeaders().get("X-Test"));
     }
 
     @Test
