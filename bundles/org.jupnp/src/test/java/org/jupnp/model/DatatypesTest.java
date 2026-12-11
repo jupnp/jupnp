@@ -217,6 +217,26 @@ class DatatypesTest {
     }
 
     @Test
+    void dateAndTimeTooLong() {
+        Datatype.Builtin[] builtins = { Datatype.Builtin.DATE, Datatype.Builtin.DATETIME, Datatype.Builtin.DATETIME_TZ,
+                Datatype.Builtin.TIME, Datatype.Builtin.TIME_TZ };
+        for (Datatype.Builtin builtin : builtins) {
+            DateTimeDatatype type = (DateTimeDatatype) builtin.getDatatype();
+            String wellFormed = type.getString(Calendar.getInstance());
+
+            // Trailing characters are still ignored, up to the maximum length
+            String longest = wellFormed + " ".repeat(DateTimeDatatype.MAX_VALUE_LENGTH - wellFormed.length());
+            assertNotNull(type.valueOf(longest));
+            assertThrows(InvalidValueException.class, () -> type.valueOf(longest + " "));
+
+            // A long run of digits must not reach the parser, it would be busy for seconds
+            String digits = "1".repeat(2_000_000);
+            assertThrows(InvalidValueException.class, () -> type.valueOf(digits));
+            assertThrows(InvalidValueException.class, () -> type.valueOf(wellFormed + digits));
+        }
+    }
+
+    @Test
     void base64() {
         Base64Datatype type = (Base64Datatype) Datatype.Builtin.BIN_BASE64.getDatatype();
         assertArrayEquals(new byte[] { 107, 86, -10 }, type.valueOf("a1b2"));

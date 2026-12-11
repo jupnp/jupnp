@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.URI;
 import java.net.URL;
+import java.time.Duration;
 import java.util.List;
 
 import javax.xml.parsers.DocumentBuilder;
@@ -33,13 +35,21 @@ import org.jupnp.mock.MockUpnpServiceConfiguration;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.message.StreamRequestMessage;
+import org.jupnp.model.message.UpnpMessage;
+import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.gena.IncomingEventRequestMessage;
 import org.jupnp.model.message.gena.OutgoingEventRequestMessage;
+import org.jupnp.model.meta.Action;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteService;
+import org.jupnp.model.meta.StateVariable;
+import org.jupnp.model.meta.StateVariableTypeDetails;
 import org.jupnp.model.state.StateVariableValue;
+import org.jupnp.model.types.Datatype;
+import org.jupnp.model.types.UDAServiceId;
+import org.jupnp.model.types.UDAServiceType;
 import org.jupnp.transport.impl.GENAEventProcessorImpl;
 import org.jupnp.transport.spi.GENAEventProcessor;
 import org.w3c.dom.Document;
@@ -63,6 +73,31 @@ class EventXMLProcessingTest {
             }
         });
         writeReadRequest(upnpService);
+    }
+
+    @Test
+    void readRequestOfServiceWithManyStateVariables() throws Exception {
+        // Both numbers are chosen by the remote device, reading must not compare every element with every variable
+        StateVariable<RemoteService>[] stateVariables = new StateVariable[30000];
+        for (int i = 0; i < stateVariables.length; i++) {
+            stateVariables[i] = new StateVariable<>("Var" + i,
+                    new StateVariableTypeDetails(Datatype.Builtin.I4.getDatatype()));
+        }
+        RemoteService service = new RemoteService(new UDAServiceType("Test"), new UDAServiceId("Test"),
+                URI.create("/scpd"), URI.create("/control"), URI.create("/event"), new Action[0], stateVariables);
+
+        StreamRequestMessage request = new StreamRequestMessage(UpnpRequest.Method.NOTIFY, URI.create("/callback"));
+        request.setBody(UpnpMessage.BodyType.STRING,
+                "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\">" + "<e:property>"
+                        + "<Unknown/>".repeat(100000) + "<Var29999>1</Var29999>" + "</e:property>"
+                        + "</e:propertyset>");
+        IncomingEventRequestMessage event = new IncomingEventRequestMessage(request, service);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> new GENAEventProcessorImpl().readBody(event));
+
+        assertEquals(1, event.getStateVariableValues().size());
+        assertEquals("Var29999", event.getStateVariableValues().get(0).getStateVariable().getName());
+        assertEquals(1, event.getStateVariableValues().get(0).getValue());
     }
 
     void writeReadRequest(MockUpnpService upnpService) throws Exception {
