@@ -24,7 +24,9 @@ import org.slf4j.LoggerFactory;
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
+import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.ServletResponse;
+import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -45,6 +47,7 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
 
     protected final AsyncContext asyncContext;
     protected final HttpServletRequest request;
+    private byte[] requestBody;
 
     protected AsyncServletUpnpStream(ProtocolFactory protocolFactory, AsyncContext asyncContext,
             HttpServletRequest request) {
@@ -59,6 +62,18 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
         return request;
     }
 
+    /**
+     * Sets the request body that {@link AsyncServlet} has read before it hands this stream to the router.
+     */
+    void setRequestBody(byte[] requestBody) {
+        this.requestBody = requestBody;
+    }
+
+    @Override
+    byte[] getRequestBody() {
+        return requestBody;
+    }
+
     @Override
     protected HttpServletResponse getResponse() {
         ServletResponse response;
@@ -66,6 +81,44 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
             throw new IllegalStateException("Couldn't get response from asynchronous context, already timed out");
         }
         return (HttpServletResponse) response;
+    }
+
+    /**
+     * Hands the response body to the container's non-blocking I/O instead of waiting on the calling thread until the
+     * client has read it: that thread belongs to an executor the whole UPnP stack shares, and how long the write
+     * takes is up to the client.
+     */
+    @Override
+    protected boolean writeResponseBody(byte[] responseBodyBytes) throws IOException {
+        ServletOutputStream outputStream = getResponse().getOutputStream();
+        outputStream.setWriteListener(new WriteListener() {
+
+            private boolean written;
+
+            @Override
+            public void onWritePossible() throws IOException {
+                if (!written && outputStream.isReady()) {
+                    written = true;
+                    // Doesn't block with a WriteListener set
+                    outputStream.write(responseBodyBytes);
+                }
+                // Not ready as long as the container is still writing, it calls this method again when it is done
+                if (written && outputStream.isReady()) {
+                    complete();
+                }
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                logger.info("Exception occurred while writing the response body", t);
+                try {
+                    responseException(t);
+                } finally {
+                    complete();
+                }
+            }
+        });
+        return true;
     }
 
     @Override

@@ -132,7 +132,9 @@ public class ActionArgument<S extends Service> implements Validatable {
         List<ValidationError> errors = new ArrayList<>();
 
         if (getName() == null || getName().isEmpty()) {
-            errors.add(new ValidationError(getClass(), "name", "Argument without name of: " + getAction()));
+            // Don't repeat the action in the error of each of its arguments, name and argument count are both
+            // unbounded descriptor input; Service#validate() logs the action name next to these errors
+            errors.add(new ValidationError(getClass(), "name", "Argument without name"));
         } else if (!ModelUtil.isValidUDAName(getName())) {
             ValidationReports.report(getAction().getService().getDevice(), "Invalid argument name: {}", this);
         } else if (getName().length() > 32) {

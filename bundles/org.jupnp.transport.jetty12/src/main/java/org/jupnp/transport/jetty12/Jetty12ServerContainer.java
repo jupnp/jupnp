@@ -15,6 +15,12 @@
  */
 package org.jupnp.transport.jetty12;
 
+import java.io.ByteArrayOutputStream;
+import java.util.concurrent.TimeUnit;
+
+import org.eclipse.jetty.http.HttpException;
+import org.eclipse.jetty.http.HttpStatus;
+import org.eclipse.jetty.io.Content;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.NetworkConnector;
@@ -24,7 +30,10 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
+import org.eclipse.jetty.util.thread.Scheduler;
+import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.transport.Router;
+import org.jupnp.transport.spi.UpnpStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -140,19 +149,140 @@ public class Jetty12ServerContainer {
 
     protected static class UpnpHandler extends Handler.Abstract {
 
+        /**
+         * How long a client may take to send a request body. The connector's idle timeout doesn't limit this, it
+         * starts over with every byte received.
+         */
+        private static final long REQUEST_BODY_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(30);
+
         private final Router router;
+        private final long requestBodyTimeoutMillis;
 
         public UpnpHandler(Router router) {
+            this(router, REQUEST_BODY_TIMEOUT_MILLIS);
+        }
+
+        UpnpHandler(Router router, long requestBodyTimeoutMillis) {
             super();
             this.router = router;
+            this.requestBodyTimeoutMillis = requestBodyTimeoutMillis;
         }
 
         @Override
         public boolean handle(Request request, Response response, Callback callback) throws Exception {
             // The stream is executed asynchronously on the router's stream server executor,
             // the callback is completed when the response has been written
-            router.received(new Jetty12UpnpStream(router.getProtocolFactory(), request, response, callback));
+            if (UpnpRequest.Method.GET.getHttpName().equals(request.getMethod())) {
+                // No body expected for a GET request, the stream doesn't read one either
+                router.received(new Jetty12UpnpStream(router.getProtocolFactory(), request, response, callback));
+            } else if (request.getLength() > UpnpStream.MAX_REQUEST_BODY_SIZE) {
+                Response.writeError(request, response, callback, HttpStatus.PAYLOAD_TOO_LARGE_413);
+            } else {
+                // That executor is shared by the whole UPnP stack, so don't let the stream wait there for a body that
+                // the client may send as slowly as it likes: collect the body first, without blocking any thread.
+                new RequestBodyReader(request, response, callback).start();
+            }
             return true;
+        }
+
+        /**
+         * Collects a request body with non-blocking reads and hands the request to the router once the body is
+         * complete. While the client is sending it, the request holds its connection and at most
+         * {@link UpnpStream#MAX_REQUEST_BODY_SIZE} bytes of memory, but no thread, and for no longer than the
+         * request body timeout.
+         */
+        private class RequestBodyReader implements Runnable {
+
+            private final Request request;
+            private final Response response;
+            private final Callback callback;
+            private final ByteArrayOutputStream body = new ByteArrayOutputStream();
+
+            // Guarded by this, so that the timeout can't fail the request while run() is reading it
+            private Scheduler.Task timeout;
+            private boolean finished;
+
+            RequestBodyReader(Request request, Response response, Callback callback) {
+                this.request = request;
+                this.response = response;
+                this.callback = callback;
+            }
+
+            void start() {
+                synchronized (this) {
+                    timeout = request.getComponents().getScheduler().schedule(this::onTimeout, requestBodyTimeoutMillis,
+                            TimeUnit.MILLISECONDS);
+                }
+                run();
+            }
+
+            /**
+             * Reads what has arrived of the body, Jetty calls this again once more is available.
+             */
+            @Override
+            public void run() {
+                Runnable completion;
+                synchronized (this) {
+                    completion = readAvailableContent();
+                }
+                if (completion != null) {
+                    completion.run();
+                }
+            }
+
+            /**
+             * @return what completes the exchange once the body is complete or can't be read, otherwise
+             *         <code>null</code>
+             */
+            private Runnable readAvailableContent() {
+                while (!finished) {
+                    Content.Chunk chunk = request.read();
+                    if (chunk == null) {
+                        request.demand(this);
+                        return null;
+                    }
+                    try {
+                        if (Content.Chunk.isFailure(chunk)) {
+                            Throwable failure = chunk.getFailure();
+                            return finish(() -> callback.failed(failure));
+                        }
+                        int length = chunk.remaining();
+                        if (length > UpnpStream.MAX_REQUEST_BODY_SIZE - body.size()) {
+                            return finish(() -> Response.writeError(request, response, callback,
+                                    HttpStatus.PAYLOAD_TOO_LARGE_413));
+                        }
+                        if (length > 0) {
+                            byte[] bytes = new byte[length];
+                            chunk.getByteBuffer().get(bytes);
+                            body.write(bytes, 0, length);
+                        }
+                        if (chunk.isLast()) {
+                            byte[] requestBody = body.toByteArray();
+                            return finish(() -> router.received(new Jetty12UpnpStream(router.getProtocolFactory(),
+                                    request, response, callback, requestBody)));
+                        }
+                    } finally {
+                        chunk.release();
+                    }
+                }
+                return null;
+            }
+
+            private Runnable finish(Runnable completion) {
+                finished = true;
+                timeout.cancel();
+                return completion;
+            }
+
+            private void onTimeout() {
+                synchronized (this) {
+                    if (!finished) {
+                        // Hands this failure to the pending read, so that run() fails the exchange
+                        request.fail(new HttpException.RuntimeException(HttpStatus.REQUEST_TIMEOUT_408,
+                                "Request body not received within " + requestBodyTimeoutMillis + " ms"));
+                    }
+                }
+            }
         }
     }
 }

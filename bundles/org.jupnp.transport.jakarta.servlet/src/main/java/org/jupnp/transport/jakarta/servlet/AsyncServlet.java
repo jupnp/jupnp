@@ -18,6 +18,7 @@ package org.jupnp.transport.jakarta.servlet;
 import java.io.IOException;
 
 import org.jupnp.model.message.Connection;
+import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.transport.Router;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,6 +105,16 @@ public class AsyncServlet extends HttpServlet {
             }
         };
 
-        router.received(stream);
+        if (!UpnpRequest.Method.GET.getHttpName().equals(req.getMethod())) {
+            // The router runs the stream on an executor the whole UPnP stack shares, so don't let the stream wait
+            // there for a body that the client may send as slowly as it likes: collect the body first, without
+            // blocking any thread.
+            NonBlockingRequestReader.start(async, body -> {
+                stream.setRequestBody(body);
+                router.received(stream);
+            });
+        } else {
+            router.received(stream);
+        }
     }
 }

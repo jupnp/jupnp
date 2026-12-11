@@ -36,6 +36,7 @@ import org.xml.sax.SAXParseException;
 import org.xml.sax.XMLReader;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
+import org.xml.sax.helpers.XMLFilterImpl;
 import org.xml.sax.helpers.XMLReaderFactory;
 
 /**
@@ -47,7 +48,33 @@ public class SAXParser {
     public static final URL XML_SCHEMA_RESOURCE = Thread.currentThread().getContextClassLoader()
             .getResource("org/jupnp/schemas/xml.xsd");
 
+    private static final int MAX_ELEMENT_DEPTH = 128;
+
     private final XMLReader xr;
+    private final XMLFilterImpl depthFilter = new XMLFilterImpl() {
+        private int depth;
+
+        @Override
+        public void startDocument() throws SAXException {
+            depth = 0;
+            super.startDocument();
+        }
+
+        @Override
+        public void startElement(String uri, String localName, String qName, Attributes attributes)
+                throws SAXException {
+            if (++depth > MAX_ELEMENT_DEPTH) {
+                throw new SAXException("XML element depth exceeds " + MAX_ELEMENT_DEPTH);
+            }
+            super.startElement(uri, localName, qName, attributes);
+        }
+
+        @Override
+        public void endElement(String uri, String localName, String qName) throws SAXException {
+            super.endElement(uri, localName, qName);
+            depth--;
+        }
+    };
 
     public SAXParser() {
         this(null);
@@ -55,13 +82,12 @@ public class SAXParser {
 
     public SAXParser(DefaultHandler handler) {
         this.xr = create();
-        if (handler != null) {
-            xr.setContentHandler(handler);
-        }
+        xr.setContentHandler(depthFilter);
+        setContentHandler(handler);
     }
 
     public void setContentHandler(ContentHandler handler) {
-        xr.setContentHandler(handler);
+        depthFilter.setContentHandler(handler);
     }
 
     protected XMLReader create() {
@@ -142,6 +168,7 @@ public class SAXParser {
         protected Handler parent;
         protected StringBuilder characters = new StringBuilder();
         protected Attributes attributes;
+        private boolean elementEnded;
 
         public Handler(I instance) {
             this(instance, null, null);
@@ -191,6 +218,7 @@ public class SAXParser {
         public void startElement(String uri, String localName, String qName, Attributes attributes)
                 throws SAXException {
             this.characters = new StringBuilder();
+            this.elementEnded = false;
             this.attributes = new AttributesImpl(attributes); // see http://docstore.mik.ua/orelly/xml/sax2/ch05_01.htm,
                                                               // section 5.1.1
             logger.trace("{} starting: {}", getClass().getSimpleName(), localName);
@@ -198,11 +226,14 @@ public class SAXParser {
 
         @Override
         public void characters(char[] ch, int start, int length) throws SAXException {
+            discardCharactersOfEndedElement();
             characters.append(ch, start, length);
         }
 
         @Override
         public void endElement(String uri, String localName, String qName) throws SAXException {
+            discardCharactersOfEndedElement();
+            elementEnded = true;
 
             if (isLastElement(uri, localName, qName)) {
                 logger.trace("{}: last element, switching to parent: {}", getClass().getSimpleName(), localName);
@@ -211,6 +242,18 @@ public class SAXParser {
             }
 
             logger.trace("{} ending: {}", getClass().getSimpleName(), localName);
+        }
+
+        /**
+         * The collected characters belong to the element that ends first. Subclasses read them after calling
+         * {@link #endElement(String, String, String)}, so they can only be discarded on the next event. Otherwise
+         * every enclosing element would read the text of an already ended element again.
+         */
+        private void discardCharactersOfEndedElement() {
+            if (elementEnded) {
+                characters = new StringBuilder();
+                elementEnded = false;
+            }
         }
 
         protected boolean isLastElement(String uri, String localName, String qName) {

@@ -36,6 +36,11 @@ import org.xml.sax.SAXException;
  * stream. The class manages a pool of {@link DocumentBuilder}s internally and reuses them in different threads saving
  * CPU time from factory and builder instantiation if possible.
  * <p>
+ * Only the {@link DocumentBuilder}s used for creating new {@link Document}s are pooled. A {@link DocumentBuilder} that
+ * has parsed a document keeps parser state which {@link DocumentBuilder#reset()} does not release, such as the symbol
+ * table with all the names it has read. Because the parsed documents are received from remote peers, they are always
+ * parsed with a new instance which is discarded afterwards.
+ * <p>
  * On Android this class will not reuse {@link DocumentBuilder}s because the {@link DocumentBuilder#reset()}
  * implementation sets all internal properties to <code>false</code>
  * <p>
@@ -136,7 +141,7 @@ public abstract class PooledXmlProcessor {
 
     private Document getDocument(InputSource inputSource, ErrorHandler errorHandler)
             throws FactoryConfigurationError, ParserConfigurationException, SAXException, IOException {
-        DocumentBuilder builder = reuseDocumentBuilders ? builderPool.poll() : null;
+        DocumentBuilder builder = inputSource == null && reuseDocumentBuilders ? builderPool.poll() : null;
         if (builder == null) {
             builder = documentBuilderFactory.newDocumentBuilder();
         }
@@ -153,7 +158,9 @@ public abstract class PooledXmlProcessor {
 
             return builder.newDocument();
         } finally {
-            returnBuilder(builder);
+            if (inputSource == null) {
+                returnBuilder(builder);
+            }
         }
     }
 

@@ -47,6 +47,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public abstract class ServletUpnpStream extends UpnpStream {
 
     protected StreamResponseMessage responseMessage;
+    private boolean responsePending;
 
     protected final Logger logger = LoggerFactory.getLogger(ServletUpnpStream.class);
 
@@ -81,7 +82,9 @@ public abstract class ServletUpnpStream extends UpnpStream {
             }
             responseException(e);
         } finally {
-            complete();
+            if (!responsePending) {
+                complete();
+            }
         }
     }
 
@@ -126,15 +129,17 @@ public abstract class ServletUpnpStream extends UpnpStream {
         requestMessage.setHeaders(headers);
 
         // Body
-        byte[] bodyBytes;
-        try (InputStream is = getRequest().getInputStream()) {
+        byte[] bodyBytes = getRequestBody();
+        if (bodyBytes == null) {
+            try (InputStream is = getRequest().getInputStream()) {
 
-            // Needed as on some bad HTTP Stack implementations the inputStream may block when trying to read a request
-            // without a body (GET)
-            if (UpnpRequest.Method.GET.getHttpName().equals(requestMethod)) {
-                bodyBytes = new byte[] {};
-            } else {
-                bodyBytes = IO.readAllBytes(is);
+                // Needed as on some bad HTTP Stack implementations the inputStream may block when trying to read a
+                // request without a body (GET)
+                if (UpnpRequest.Method.GET.getHttpName().equals(requestMethod)) {
+                    bodyBytes = new byte[] {};
+                } else {
+                    bodyBytes = IO.readAllBytes(is, MAX_REQUEST_BODY_SIZE);
+                }
             }
         }
         logger.trace("Reading request body bytes: {}", bodyBytes.length);
@@ -175,8 +180,29 @@ public abstract class ServletUpnpStream extends UpnpStream {
         if (contentLength > 0) {
             getResponse().setContentLength(contentLength);
             logger.trace("Response message has body, writing bytes to stream...");
-            getResponse().getOutputStream().write(responseBodyBytes);
+            responsePending = writeResponseBody(responseBodyBytes);
         }
+    }
+
+    /**
+     * Writes the response body, which takes as long as the client takes to read it.
+     *
+     * @return <code>true</code> if the response body is still being written when this method returns. Whoever
+     *         writes it then calls {@link #complete()} once it has been written or writing has failed.
+     */
+    protected boolean writeResponseBody(byte[] responseBodyBytes) throws IOException {
+        getResponse().getOutputStream().write(responseBodyBytes);
+        return false;
+    }
+
+    /**
+     * Returns the request body if it has already been read when this stream runs, e.g. with the container's
+     * non-blocking I/O by {@link AsyncServlet}.
+     *
+     * @return the request body, or <code>null</code> to read it from the request's input stream
+     */
+    byte[] getRequestBody() {
+        return null;
     }
 
     protected abstract Connection createConnection();

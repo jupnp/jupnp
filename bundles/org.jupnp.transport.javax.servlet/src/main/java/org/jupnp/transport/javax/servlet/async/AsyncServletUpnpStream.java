@@ -20,7 +20,9 @@ import java.io.IOException;
 import javax.servlet.AsyncContext;
 import javax.servlet.AsyncEvent;
 import javax.servlet.AsyncListener;
+import javax.servlet.ServletOutputStream;
 import javax.servlet.ServletResponse;
+import javax.servlet.WriteListener;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
@@ -30,7 +32,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Implementation based on Servlet 3.0 API.
+ * Implementation based on Servlet 3.0 API, with non-blocking request body reads (see {@link AsyncServlet}) and
+ * response writes when Servlet 3.1 is available.
  * <p>
  * Concrete implementations must provide a connection wrapper, as this wrapper most likely has to access proprietary
  * APIs to implement connection checking.
@@ -44,6 +47,7 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
 
     protected final AsyncContext asyncContext;
     protected final HttpServletRequest request;
+    private byte[] requestBody;
 
     protected AsyncServletUpnpStream(ProtocolFactory protocolFactory, AsyncContext asyncContext,
             HttpServletRequest request) {
@@ -58,6 +62,18 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
         return request;
     }
 
+    /**
+     * Sets the request body that {@link AsyncServlet} has read before it hands this stream to the router.
+     */
+    void setRequestBody(byte[] requestBody) {
+        this.requestBody = requestBody;
+    }
+
+    @Override
+    protected byte[] getRequestBody() {
+        return requestBody;
+    }
+
     @Override
     protected HttpServletResponse getResponse() {
         ServletResponse response;
@@ -65,6 +81,62 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
             throw new IllegalStateException("Couldn't get response from asynchronous context, already timed out");
         }
         return (HttpServletResponse) response;
+    }
+
+    /**
+     * Hands the response body to the container's non-blocking I/O instead of waiting on the calling thread until the
+     * client has read it: that thread belongs to an executor the whole UPnP stack shares, and how long the write
+     * takes is up to the client.
+     */
+    @Override
+    protected boolean writeResponseBody(byte[] responseBodyBytes) throws IOException {
+        if (!AsyncUtil.NON_BLOCKING_WRITE_SUPPORT) {
+            return super.writeResponseBody(responseBodyBytes);
+        }
+        ServletOutputStream outputStream = getResponse().getOutputStream();
+        NonBlockingResponseWriter.start(this, outputStream, responseBodyBytes);
+        return true;
+    }
+
+    // Keep references to Servlet 3.1-only types out of the class loaded on a Servlet 3.0 container.
+    private static final class NonBlockingResponseWriter implements WriteListener {
+        private final AsyncServletUpnpStream stream;
+        private final ServletOutputStream outputStream;
+        private final byte[] responseBodyBytes;
+        private boolean written;
+
+        static void start(AsyncServletUpnpStream stream, ServletOutputStream outputStream, byte[] responseBodyBytes) {
+            outputStream.setWriteListener(new NonBlockingResponseWriter(stream, outputStream, responseBodyBytes));
+        }
+
+        NonBlockingResponseWriter(AsyncServletUpnpStream stream, ServletOutputStream outputStream,
+                byte[] responseBodyBytes) {
+            this.stream = stream;
+            this.outputStream = outputStream;
+            this.responseBodyBytes = responseBodyBytes;
+        }
+
+        @Override
+        public void onWritePossible() throws IOException {
+            if (!written && outputStream.isReady()) {
+                written = true;
+                outputStream.write(responseBodyBytes);
+            }
+            // The container calls back once it becomes ready again if it is still writing.
+            if (written && outputStream.isReady()) {
+                stream.complete();
+            }
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            stream.logger.info("Exception occurred while writing the response body", t);
+            try {
+                stream.responseException(t);
+            } finally {
+                stream.complete();
+            }
+        }
     }
 
     @Override

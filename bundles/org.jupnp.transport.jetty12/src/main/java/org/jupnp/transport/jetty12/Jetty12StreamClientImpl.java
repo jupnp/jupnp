@@ -51,6 +51,12 @@ import org.slf4j.LoggerFactory;
  */
 public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientConfigurationImpl, Request> {
 
+    /**
+     * Upper limit for everything in a response that is not the body: status line, header fields, chunk extensions and
+     * trailer fields. UPnP responses stay far below this.
+     */
+    private static final int MAX_RESPONSE_HEADERS_SIZE = 64 * 1024;
+
     private final Logger logger = LoggerFactory.getLogger(StreamClient.class);
 
     protected final StreamClientConfigurationImpl configuration;
@@ -72,6 +78,10 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
         httpClient
                 .setIdleTimeout(TimeUnit.SECONDS.toMillis(Math.max(60L, getConfiguration().getTimeoutSeconds() + 5L)));
         httpClient.setDestinationIdleTimeout(TimeUnit.SECONDS.toMillis(10));
+
+        // Jetty's default of -1 means unlimited, the client would buffer header and trailer fields for as long as
+        // the peer keeps sending them. Only the response body is limited (by Request#send()).
+        httpClient.setMaxResponseHeadersSize(MAX_RESPONSE_HEADERS_SIZE);
 
         int cpus = Runtime.getRuntime().availableProcessors();
         int maxThreads = 5 * cpus;

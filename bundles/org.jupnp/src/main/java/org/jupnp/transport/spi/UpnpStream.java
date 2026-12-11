@@ -50,6 +50,16 @@ public abstract class UpnpStream implements Runnable {
     private final Logger logger = LoggerFactory.getLogger(UpnpStream.class);
 
     /**
+     * The maximum size in bytes of a request body an implementation should accept from a client.
+     * <p>
+     * UPnP request bodies are SOAP envelopes and GENA property sets, which are small. Any client on the network can
+     * send a request to the stream server, so implementations must not buffer request bodies without a bound, or
+     * a single request can exhaust the heap.
+     * </p>
+     */
+    public static final int MAX_REQUEST_BODY_SIZE = 4 * 1024 * 1024;
+
+    /**
      * A host, either a bracketed IPv6 literal or without colon, and an optional port.
      */
     private static final Pattern HOST_HEADER = Pattern.compile("(\\[[^\\]]+\\]|[^:\\[\\]]+)(:\\d{1,5})?");
