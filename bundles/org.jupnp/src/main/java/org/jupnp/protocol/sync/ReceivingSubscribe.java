@@ -19,11 +19,15 @@ import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.UnknownHostException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.concurrent.RejectedExecutionException;
 
 import org.jupnp.UpnpService;
+import org.jupnp.internal.compat.java.beans.PropertyChangeEvent;
 import org.jupnp.model.Constants;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
@@ -60,6 +64,12 @@ import org.slf4j.LoggerFactory;
  * @author Christian Bauer
  */
 public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, OutgoingSubscribeResponseMessage> {
+
+    // Each event tries the callback URLs in order and waits for the request timeout of every one that doesn't answer
+    private static final int MAX_CALLBACK_URLS = 4;
+
+    // Events not yet sent to a subscriber, beyond these the subscriber doesn't keep up and the subscription ends
+    private static final int MAX_PENDING_EVENTS = 64;
 
     private final Logger logger = LoggerFactory.getLogger(ReceivingSubscribe.class);
 
@@ -166,6 +176,12 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
             return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
         }
 
+        if (callbackURLs.size() > MAX_CALLBACK_URLS) {
+            logger.debug("Ignoring all but the first {} of {} callback URLs in subscribe request: {}",
+                    MAX_CALLBACK_URLS, callbackURLs.size(), getInputMessage());
+            callbackURLs = new ArrayList<>(callbackURLs.subList(0, MAX_CALLBACK_URLS));
+        }
+
         try {
             subscription = new EventSendingSubscription(getUpnpService(), service,
                     getSubscriptionDurationSeconds(requestMessage), callbackURLs);
@@ -208,7 +224,16 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
      */
     protected static class EventSendingSubscription extends LocalGENASubscription {
 
+        private static final Logger logger = LoggerFactory.getLogger(ReceivingSubscribe.class);
+
         private final UpnpService upnpService;
+
+        // Events in sequence order, sent one after another by a single task at a time, guarded by the monitor of
+        // this subscription
+        private final Deque<SendingEvent> pendingEvents = new ArrayDeque<>();
+        private boolean sendingEvents;
+
+        private volatile boolean undeliverable;
 
         protected EventSendingSubscription(UpnpService upnpService, LocalService service,
                 Integer requestedDurationSeconds, List<URL> callbackURLs) throws Exception {
@@ -226,9 +251,60 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
 
         @Override
         public void eventReceived() {
-            // The only thing we are interested in, sending an event when the state changes
-            upnpService.getConfiguration().getSyncProtocolExecutorService()
-                    .execute(upnpService.getProtocolFactory().createSendingEvent(this));
+            // Called with the monitor of this subscription held, right after the current values were set: the event
+            // takes them and its sequence number now and is sent after the events before it
+            if (pendingEvents.size() >= MAX_PENDING_EVENTS) {
+                logger.debug("Subscriber doesn't keep up with events, ending subscription: {}", this);
+                endUndeliverable();
+                return;
+            }
+            pendingEvents.addLast(upnpService.getProtocolFactory().createSendingEvent(this));
+            if (!sendingEvents) {
+                sendingEvents = true;
+                try {
+                    upnpService.getConfiguration().getEventDeliveryExecutor().execute(this::sendPendingEvents);
+                } catch (RejectedExecutionException e) {
+                    logger.debug("Event could not be scheduled, ending subscription: {}", this, e);
+                    sendingEvents = false;
+                    endUndeliverable();
+                }
+            }
+        }
+
+        @Override
+        public void propertyChange(PropertyChangeEvent e) {
+            super.propertyChange(e);
+            // Not while holding the monitor of this subscription, the registry maintainer ends expired subscriptions
+            // while it holds the registry lock
+            if (undeliverable) {
+                upnpService.getRegistry().removeLocalSubscription(this);
+            }
+        }
+
+        private void endUndeliverable() {
+            // Skipping events would leave a gap in the sequence, the subscriber has to subscribe again
+            pendingEvents.clear();
+            undeliverable = true;
+            end(null);
+        }
+
+        private void sendPendingEvents() {
+            SendingEvent event;
+            while ((event = nextPendingEvent()) != null) {
+                try {
+                    event.run();
+                } catch (RuntimeException e) {
+                    logger.warn("Sending event failed: {}", this, e);
+                }
+            }
+        }
+
+        private synchronized SendingEvent nextPendingEvent() {
+            SendingEvent event = pendingEvents.pollFirst();
+            if (event == null) {
+                sendingEvents = false;
+            }
+            return event;
         }
     }
 

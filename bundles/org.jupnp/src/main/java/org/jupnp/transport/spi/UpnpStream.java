@@ -175,6 +175,16 @@ public abstract class UpnpStream implements Runnable {
         }
     }
 
+    /**
+     * Called when the router or its executor cannot start this stream. Transports can override it to complete the
+     * exchange immediately.
+     *
+     * @param failure the reason the stream was rejected
+     */
+    public void rejected(Throwable failure) {
+        responseException(failure);
+    }
+
     @Override
     public String toString() {
         return "(" + getClass().getSimpleName() + ")";

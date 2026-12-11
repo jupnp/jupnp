@@ -29,7 +29,6 @@ import org.jupnp.transport.impl.StreamClientConfigurationImpl;
 import org.jupnp.transport.jetty12.Jetty12TransportConfiguration;
 import org.jupnp.transport.spi.NetworkAddressFactory;
 import org.jupnp.transport.spi.StreamClient;
-import org.jupnp.transport.spi.StreamClientConfiguration;
 import org.jupnp.transport.spi.StreamServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,7 +73,6 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
 
     private volatile ScheduledExecutorService searchResponseScheduler;
 
-    private final StreamClientConfiguration configuration;
     private final TransportConfiguration transportConfiguration;
 
     // instance methods
@@ -83,7 +81,6 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
         super();
         createExecutorServices();
 
-        configuration = new StreamClientConfigurationImpl(mainExecutorService);
         transportConfiguration = new Jetty12TransportConfiguration();
     }
 
@@ -130,6 +127,8 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     public void shutdown() {
         LOGGER.debug("Shutting down executor services");
         shutdownExecutorServices();
+        restartStreamClientExecutorService();
+        restartEventDeliveryExecutorService();
         restartTransportExecutorService();
 
         // create the executor again ready for reuse in case the runtime is started up again.
@@ -150,7 +149,8 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
 
     @Override
     public StreamClient createStreamClient() {
-        return transportConfiguration.createStreamClient(getSyncProtocolExecutorService(), configuration);
+        ExecutorService executor = getStreamClientExecutorService();
+        return transportConfiguration.createStreamClient(executor, new StreamClientConfigurationImpl(executor));
     }
 
     @Override

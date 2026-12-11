@@ -174,7 +174,7 @@ public class Jetty12ServerContainer {
             // the callback is completed when the response has been written
             if (UpnpRequest.Method.GET.getHttpName().equals(request.getMethod())) {
                 // No body expected for a GET request, the stream doesn't read one either
-                router.received(new Jetty12UpnpStream(router.getProtocolFactory(), request, response, callback));
+                received(request, new Jetty12UpnpStream(router.getProtocolFactory(), request, response, callback));
             } else if (request.getLength() > UpnpStream.MAX_REQUEST_BODY_SIZE) {
                 Response.writeError(request, response, callback, HttpStatus.PAYLOAD_TOO_LARGE_413);
             } else {
@@ -183,6 +183,12 @@ public class Jetty12ServerContainer {
                 new RequestBodyReader(request, response, callback).start();
             }
             return true;
+        }
+
+        private void received(Request request, Jetty12UpnpStream stream) {
+            // The router reports rejection directly. Jetty can also fail an admitted exchange while it is queued.
+            request.addFailureListener(stream::rejected);
+            router.received(stream);
         }
 
         /**
@@ -258,7 +264,7 @@ public class Jetty12ServerContainer {
                         }
                         if (chunk.isLast()) {
                             byte[] requestBody = body.toByteArray();
-                            return finish(() -> router.received(new Jetty12UpnpStream(router.getProtocolFactory(),
+                            return finish(() -> received(request, new Jetty12UpnpStream(router.getProtocolFactory(),
                                     request, response, callback, requestBody)));
                         }
                     } finally {

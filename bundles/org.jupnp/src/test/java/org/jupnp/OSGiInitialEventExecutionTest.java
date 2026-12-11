@@ -26,21 +26,28 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
 class OSGiInitialEventExecutionTest {
 
     @Test
-    void initialEventIsExecutedByAsyncProtocolExecutor() throws Exception {
+    void initialEventIsExecutedByEventDeliveryExecutor() throws Exception {
         OSGiUpnpServiceConfiguration configuration = new OSGiUpnpServiceConfiguration();
         configuration.createExecutorServices();
         try {
             CountDownLatch notified = new CountDownLatch(1);
+            AtomicReference<String> thread = new AtomicReference<>();
 
-            configuration.executeInitialEvent(notified::countDown);
+            configuration.executeInitialEvent(() -> {
+                thread.set(Thread.currentThread().getName());
+                notified.countDown();
+            });
 
             assertTrue(notified.await(30, TimeUnit.SECONDS));
+            // Like all other events of the subscription
+            assertTrue(thread.get().startsWith("upnp-event-"), thread.get());
         } finally {
             configuration.shutdownExecutorServices();
         }
@@ -48,7 +55,13 @@ class OSGiInitialEventExecutionTest {
 
     @Test
     void initialEventIsRejectedWhenAsyncProtocolQueueIsFull() throws Exception {
-        OSGiUpnpServiceConfiguration configuration = new OSGiUpnpServiceConfiguration();
+        // A configuration which sends events with the async protocol executor, whose bounded queue discards silently
+        OSGiUpnpServiceConfiguration configuration = new OSGiUpnpServiceConfiguration() {
+            @Override
+            public ExecutorService getEventDeliveryExecutor() {
+                return getAsyncProtocolExecutor();
+            }
+        };
         configuration.createExecutorServices();
         ExecutorService executor = configuration.getAsyncProtocolExecutor();
         BlockingQueue<Runnable> queue = ((ThreadPoolExecutor) executor).getQueue();

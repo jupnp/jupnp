@@ -90,6 +90,15 @@ public class MockUpnpServiceConfiguration extends DefaultUpnpServiceConfiguratio
     }
 
     @Override
+    public ExecutorService getEventDeliveryExecutor() {
+        if (isMultiThreaded()) {
+            return super.getEventDeliveryExecutor();
+        }
+        // Like a configuration without an executor of its own for events, single threaded here
+        return getAsyncProtocolExecutor();
+    }
+
+    @Override
     protected ExecutorService getDefaultExecutorService() {
         if (isMultiThreaded()) {
             return super.getDefaultExecutorService();

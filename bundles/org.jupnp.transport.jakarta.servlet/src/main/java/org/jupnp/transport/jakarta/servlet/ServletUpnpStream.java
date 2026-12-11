@@ -74,11 +74,16 @@ public abstract class ServletUpnpStream extends UpnpStream {
 
         } catch (Exception e) {
             logger.info("Exception occurred during UPnP stream processing", e);
-            if (!getResponse().isCommitted()) {
-                logger.trace("Response hasn't been committed, returning INTERNAL SERVER ERROR to client");
-                getResponse().setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-            } else {
-                logger.info("Could not return INTERNAL SERVER ERROR to client, response was already committed");
+            try {
+                if (!getResponse().isCommitted()) {
+                    logger.trace("Response hasn't been committed, returning INTERNAL SERVER ERROR to client");
+                    getResponse().setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                } else {
+                    logger.info("Could not return INTERNAL SERVER ERROR to client, response was already committed");
+                }
+            } catch (IllegalStateException ex) {
+                // The container doesn't hand out the response of a request that has been completed, e.g. on timeout
+                logger.info("Could not return INTERNAL SERVER ERROR to client, request was already completed");
             }
             responseException(e);
         } finally {

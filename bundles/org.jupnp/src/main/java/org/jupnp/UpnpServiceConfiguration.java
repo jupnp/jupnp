@@ -285,13 +285,27 @@ public interface UpnpServiceConfiguration {
     Executor getAsyncProtocolExecutor();
 
     /**
-     * Schedule an initial GENA notification. Configurations with executors that discard work silently
-     * must override this method to report a rejection so the undeliverable subscription can be removed.
+     * A subscriber of a local service can delay each GENA notification by the request timeout of every callback URL
+     * it has given. A configuration should therefore provide an executor of its own for them, separate from the
+     * protocol executors and bounded, which reports work it cannot take with a {@link RejectedExecutionException}: the
+     * subscription is then removed.
+     *
+     * @return The executor which sends GENA event notifications to the subscribers of local services, the
+     *         {@link #getAsyncProtocolExecutor()} by default.
+     */
+    default Executor getEventDeliveryExecutor() {
+        return getAsyncProtocolExecutor();
+    }
+
+    /**
+     * Schedule an initial GENA notification on the {@link #getEventDeliveryExecutor()}. Configurations with executors
+     * that discard work silently must override this method to report a rejection so the undeliverable subscription
+     * can be removed.
      *
      * @throws RejectedExecutionException if the notification cannot be scheduled.
      */
     default void executeInitialEvent(Runnable notification) {
-        getAsyncProtocolExecutor().execute(notification);
+        getEventDeliveryExecutor().execute(notification);
     }
 
     /**

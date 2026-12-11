@@ -25,6 +25,7 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jetty.http.DateGenerator;
 import org.eclipse.jetty.http.HttpField;
@@ -59,6 +60,9 @@ public class Jetty12UpnpStream extends UpnpStream {
     private final byte[] requestBody;
     private boolean responsePending;
 
+    // Either run() or rejected() claims the exchange and completes the callback.
+    private final AtomicBoolean started = new AtomicBoolean();
+
     protected Jetty12UpnpStream(ProtocolFactory protocolFactory, Request request, Response response,
             Callback callback) {
         this(protocolFactory, request, response, callback, null);
@@ -79,6 +83,11 @@ public class Jetty12UpnpStream extends UpnpStream {
 
     @Override
     public void run() {
+        if (!started.compareAndSet(false, true)) {
+            logger.debug("Exchange has already been failed, not processing stream: {}", this);
+            return;
+        }
+
         try {
             StreamRequestMessage requestMessage = readRequestMessage();
             logger.trace("Processing new request message: {}", requestMessage);
@@ -99,10 +108,30 @@ public class Jetty12UpnpStream extends UpnpStream {
 
             callback.succeeded();
             responseSent(responseMessage);
-        } catch (Exception e) {
-            logger.info("Exception occurred during UPnP stream processing", e);
-            responseException(e);
-            callback.failed(e);
+        } catch (Throwable t) {
+            // Nothing else completes a started exchange, not even an idle timeout, so complete it for an Error as well.
+            // Complete it first, so that Jetty releases the connection even if logging fails. Jetty ignores this if
+            // the callback has already succeeded.
+            callback.failed(t);
+            logger.info("Exception occurred during UPnP stream processing", t);
+            responseException(t);
+            if (t instanceof Error error) {
+                throw error;
+            }
+        }
+    }
+
+    /**
+     * Fails the exchange if this stream has not been run yet, because the router dropped it or because it is still
+     * waiting for a thread. A stream that is running completes the exchange itself.
+     *
+     * @param failure The failure of the request as reported by Jetty, e.g. the idle timeout of its connection.
+     */
+    @Override
+    public void rejected(Throwable failure) {
+        if (started.compareAndSet(false, true)) {
+            logger.debug("Stream {} has not been run, failing exchange: {}", this, failure.toString());
+            callback.failed(failure);
         }
     }
 

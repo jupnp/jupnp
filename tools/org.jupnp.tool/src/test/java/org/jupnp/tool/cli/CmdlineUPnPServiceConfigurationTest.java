@@ -17,10 +17,14 @@ package org.jupnp.tool.cli;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 
 import org.junit.jupiter.api.Test;
 
+/**
+ * Tests the executors of {@link CmdlineUPnPServiceConfiguration}.
+ */
 class CmdlineUPnPServiceConfigurationTest {
 
     @Test
@@ -39,5 +43,20 @@ class CmdlineUPnPServiceConfigurationTest {
             configuration.shutdownExecutorServices();
         }
         assertTrue(configuration.getSearchResponseScheduler().isShutdown());
+    }
+
+    @Test
+    void eventsAreSentOnAnExecutorOfTheirOwnThatIsReplacedOnShutdown() {
+        CmdlineUPnPServiceConfiguration configuration = new CmdlineUPnPServiceConfiguration();
+        ExecutorService eventExecutor = configuration.getEventDeliveryExecutor();
+        assertNotSame(configuration.getSyncProtocolExecutorService(), eventExecutor);
+        assertNotSame(configuration.getAsyncProtocolExecutor(), eventExecutor);
+
+        // Like the other pools, stopped with the service and replaced for a restart
+        configuration.shutdown();
+
+        assertTrue(eventExecutor.isShutdown());
+        assertNotSame(eventExecutor, configuration.getEventDeliveryExecutor());
+        assertFalse(configuration.getEventDeliveryExecutor().isShutdown());
     }
 }

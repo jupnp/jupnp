@@ -45,6 +45,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -84,6 +85,7 @@ import org.jupnp.transport.spi.MulticastReceiver;
 import org.jupnp.transport.spi.NetworkAddressFactory;
 import org.jupnp.transport.spi.StreamClient;
 import org.jupnp.transport.spi.StreamServer;
+import org.jupnp.transport.spi.UpnpStream;
 
 /**
  * Tests for {@link RouterImpl}.
@@ -91,6 +93,32 @@ import org.jupnp.transport.spi.StreamServer;
  * @author Holger Friedrich - Initial contribution
  */
 class RouterImplTest {
+
+    @Test
+    void reportsRejectedHttpStreamsImmediately() {
+        DefaultUpnpServiceConfiguration configuration = new DefaultUpnpServiceConfiguration();
+        RouterImpl router = new RouterImpl(configuration, null) {
+            {
+                enabled = true;
+            }
+        };
+        // A stopped default executor discards ordinary tasks. HTTP streams need a terminal callback.
+        configuration.shutdown();
+        AtomicReference<Throwable> rejection = new AtomicReference<>();
+        router.received(new UpnpStream(null) {
+            @Override
+            public void rejected(Throwable failure) {
+                rejection.set(failure);
+            }
+
+            @Override
+            public void run() {
+                throw new AssertionError("Rejected stream ran");
+            }
+        });
+
+        assertInstanceOf(RejectedExecutionException.class, rejection.get());
+    }
 
     /**
      * When enabling fails after the multicast receivers were already started (e.g. the only stream server can't

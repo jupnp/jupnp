@@ -134,6 +134,7 @@ public interface Router {
      * a UPnP protocol. This method should not block until the execution completes, the calling thread
      * should be free to process the next reception as soon as possible. Typically this means starting
      * a new thread of execution in this method.
+     * Call {@link UpnpStream#rejected(Throwable)} if the stream cannot be submitted.
      * </p>
      * 
      * @param stream

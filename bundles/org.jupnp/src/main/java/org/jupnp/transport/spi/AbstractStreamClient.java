@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -79,7 +80,18 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
         RequestWrapper requestWrapper = new RequestWrapper(callable);
 
         // Execute the request on a new thread
-        Future<StreamResponseMessage> future = getConfiguration().getRequestExecutorService().submit(requestWrapper);
+        Future<StreamResponseMessage> future;
+        try {
+            future = getConfiguration().getRequestExecutorService().submit(requestWrapper);
+        } catch (RejectedExecutionException e) {
+            logger.debug("HTTP request executor rejected {}", requestMessage);
+            try {
+                abort(request);
+            } finally {
+                onFinally(request);
+            }
+            return null;
+        }
 
         // Wait on the current thread for completion
         try {
@@ -99,6 +111,8 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
 
         } catch (InterruptedException e) {
             logger.trace("Interruption, aborting request: {}", requestMessage);
+            // Cancel queued work and interrupt a running transport before aborting the request.
+            future.cancel(true);
             abort(request);
             throw new InterruptedException("HTTP request interrupted and aborted");
 
@@ -106,6 +120,8 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
 
             logger.info("Timeout of {} seconds while waiting for HTTP request to complete, aborting: {}",
                     getConfiguration().getTimeoutSeconds(), requestMessage);
+            // Cancel queued work and interrupt a running transport before aborting the request.
+            future.cancel(true);
             abort(request);
 
             if (requestWrapper.started) {

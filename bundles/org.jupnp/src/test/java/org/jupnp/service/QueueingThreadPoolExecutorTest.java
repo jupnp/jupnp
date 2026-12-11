@@ -28,10 +28,12 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jupnp.QueueingThreadPoolExecutor;
+import org.jupnp.transport.spi.UpnpStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -390,6 +392,44 @@ class QueueingThreadPoolExecutorTest {
         }
         assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
         assertEquals(0, notAccepted.get());
+    }
+
+    /**
+     * Tests that an HTTP stream which does not fit into a bounded queue is rejected, so that its client gets a response
+     * at once.
+     */
+    @Test
+    void testFullQueueRejectsStream() throws InterruptedException {
+        String poolName = "testFullQueueRejectsStream";
+        QueueingThreadPoolExecutor pool = QueueingThreadPoolExecutor.createInstance(poolName, 1,
+                new LinkedBlockingQueue<>(1));
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger executed = new AtomicInteger();
+        AtomicReference<Throwable> rejection = new AtomicReference<>();
+        UpnpStream stream = new UpnpStream(null) {
+            @Override
+            public void run() {
+                executed.incrementAndGet();
+            }
+
+            @Override
+            public void rejected(Throwable failure) {
+                rejection.set(failure);
+            }
+        };
+        try {
+            occupyThread(pool, release);
+            pool.execute(createRunnableFast());
+            assertEquals(1, pool.getQueue().size());
+
+            pool.execute(stream);
+            assertInstanceOf(RejectedExecutionException.class, rejection.get());
+        } finally {
+            release.countDown();
+            pool.shutdown();
+        }
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        assertEquals(0, executed.get());
     }
 
     /**

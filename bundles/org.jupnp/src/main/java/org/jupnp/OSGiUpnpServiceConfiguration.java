@@ -123,6 +123,8 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     protected ExecutorService mainExecutorService;
     protected ExecutorService asyncExecutorService;
     protected ExecutorService remoteExecutorService;
+    protected ExecutorService streamClientExecutorService;
+    private ExecutorService eventDeliveryExecutorService;
     private volatile ScheduledExecutorService searchResponseScheduler;
     private volatile ExecutorService transportExecutorService;
 
@@ -310,12 +312,12 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
     @Override
     @SuppressWarnings("rawtypes")
     public StreamClient createStreamClient() {
-        return getTransportConfiguration().createStreamClient(getSyncProtocolExecutorService(),
+        return getTransportConfiguration().createStreamClient(streamClientExecutorService,
                 createStreamClientConfiguration());
     }
 
     private StreamClientConfiguration createStreamClientConfiguration() {
-        return new StreamClientConfigurationImpl(asyncExecutorService, timeoutSeconds, 5, retryAfterSeconds,
+        return new StreamClientConfigurationImpl(streamClientExecutorService, timeoutSeconds, 5, retryAfterSeconds,
                 retryIterations);
     }
 
@@ -428,7 +430,7 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
 
     @Override
     public void executeInitialEvent(Runnable notification) {
-        ExecutorService executor = getAsyncProtocolExecutor();
+        ExecutorService executor = getEventDeliveryExecutor();
         if (executor instanceof QueueingThreadPoolExecutor) {
             // The bounded queue discards silently when it is full, the subscription must not wait for an initial
             // event that is never going to be sent
@@ -436,6 +438,11 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
         } else {
             executor.execute(notification);
         }
+    }
+
+    @Override
+    public ExecutorService getEventDeliveryExecutor() {
+        return eventDeliveryExecutorService;
     }
 
     @Override
@@ -494,6 +501,12 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
         }
         if (remoteExecutorService != null) {
             remoteExecutorService.shutdownNow();
+        }
+        if (streamClientExecutorService != null) {
+            streamClientExecutorService.shutdownNow();
+        }
+        if (eventDeliveryExecutorService != null) {
+            eventDeliveryExecutorService.shutdownNow();
         }
         if (searchResponseScheduler != null) {
             searchResponseScheduler.shutdownNow();
@@ -565,6 +578,8 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
             remoteExecutorService = Executors.newCachedThreadPool();
         }
 
+        streamClientExecutorService = createStreamClientExecutorService();
+        eventDeliveryExecutorService = createEventDeliveryExecutorService();
         searchResponseScheduler = createSearchResponseScheduler();
     }
 
@@ -595,6 +610,28 @@ public class OSGiUpnpServiceConfiguration implements UpnpServiceConfiguration {
         });
         scheduler.setRemoveOnCancelPolicy(true);
         return scheduler;
+    }
+
+    /**
+     * The {@link StreamClient} submits each HTTP request to this executor and blocks the calling thread until the
+     * request completes or times out. The callers run on the main and async pools, so the requests must not be
+     * queued there as well: once all threads of a pool wait for requests that sit behind them in its queue, no
+     * request can start before its caller gives up. A request never waits in this pool, it is started at once on a
+     * new or idle thread, and only as many threads exist as there are callers waiting.
+     */
+    protected ExecutorService createStreamClientExecutorService() {
+        return Executors.newCachedThreadPool(new DefaultUpnpServiceConfiguration.JUPnPThreadFactory("upnp-request-"));
+    }
+
+    /**
+     * GENA event notifications are sent on this executor, the initial one of a subscription as well as all later
+     * ones. A subscriber that doesn't answer delays each of its notifications by the request timeout of every callback
+     * URL it has given, so they must not occupy the main and async pools, which also process discovery and HTTP
+     * requests. Its threads and its queue are bounded, a notification that doesn't fit is rejected and its
+     * subscription is removed.
+     */
+    protected ExecutorService createEventDeliveryExecutorService() {
+        return DefaultUpnpServiceConfiguration.newEventDeliveryExecutor("upnp-event-");
     }
 
     protected void setConfigValues(Map<String, Object> properties) {

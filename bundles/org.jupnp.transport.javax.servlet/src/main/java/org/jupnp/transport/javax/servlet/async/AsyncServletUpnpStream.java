@@ -16,6 +16,7 @@
 package org.jupnp.transport.javax.servlet.async;
 
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.servlet.AsyncContext;
 import javax.servlet.AsyncEvent;
@@ -49,6 +50,10 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
     protected final HttpServletRequest request;
     private byte[] requestBody;
 
+    // Set as soon as the container has ended the request, it may reuse the request object from then on
+    private final AtomicBoolean requestEnded = new AtomicBoolean();
+    private boolean completionRequested;
+
     protected AsyncServletUpnpStream(ProtocolFactory protocolFactory, AsyncContext asyncContext,
             HttpServletRequest request) {
         super(protocolFactory);
@@ -58,8 +63,23 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
     }
 
     @Override
+    public void run() {
+        if (requestEnded.get()) {
+            // This stream has waited for a thread until the container has timed out (or failed) the request. The
+            // container has sent its own response and reuses the request object for the next request of the
+            // connection, which must not be read and processed as if it was this one.
+            logger.debug("Not processing HTTP request, the servlet container has already ended it: {}", this);
+            return;
+        }
+        super.run();
+    }
+
+    @Override
     protected HttpServletRequest getRequest() {
-        return request;
+        if (requestEnded.get()) {
+            throw new IllegalStateException("Asynchronous request has already ended");
+        }
+        return (HttpServletRequest) asyncContext.getRequest();
     }
 
     /**
@@ -140,10 +160,15 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
     }
 
     @Override
-    protected void complete() {
+    protected synchronized void complete() {
+        if (completionRequested) {
+            return;
+        }
+        completionRequested = true;
         try {
             asyncContext.complete();
         } catch (IllegalStateException e) {
+            completionRequested = false;
             // If Jetty's connection, for whatever reason, is in an illegal state, this will be thrown
             // and we can "probably" ignore it. The request is complete, no matter how it ended.
             logger.info("Error calling servlet container's AsyncContext#complete() method", e);
@@ -159,19 +184,48 @@ public abstract class AsyncServletUpnpStream extends ServletUpnpStream implement
     @Override
     public void onComplete(AsyncEvent event) throws IOException {
         logger.trace("Completed asynchronous processing of HTTP request: {}", event.getSuppliedRequest());
-        responseSent(responseMessage);
+        if (requestEnded.compareAndSet(false, true)) {
+            responseSent(responseMessage);
+        }
     }
 
     @Override
     public void onTimeout(AsyncEvent event) throws IOException {
         logger.trace("Asynchronous processing of HTTP request timed out: {}", event.getSuppliedRequest());
-        responseException(new Exception("Asynchronous request timed out"));
+        finishFailedRequest(new IOException("Asynchronous request timed out"),
+                HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
     }
 
     @Override
     public void onError(AsyncEvent event) throws IOException {
         logger.trace("Asynchronous processing of HTTP request error", event.getThrowable());
-        responseException(event.getThrowable());
+        finishFailedRequest(event.getThrowable(), HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+    }
+
+    @Override
+    public void rejected(Throwable failure) {
+        finishFailedRequest(failure, HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+    }
+
+    @Override
+    protected void responseException(Throwable failure) {
+        if (requestEnded.compareAndSet(false, true)) {
+            super.responseException(failure);
+        }
+    }
+
+    private void finishFailedRequest(Throwable failure, int status) {
+        try {
+            responseException(failure);
+            HttpServletResponse response = getResponse();
+            if (!response.isCommitted()) {
+                response.setStatus(status);
+            }
+        } catch (IllegalStateException e) {
+            logger.debug("The container already completed the asynchronous request", e);
+        } finally {
+            complete();
+        }
     }
 
     @Override

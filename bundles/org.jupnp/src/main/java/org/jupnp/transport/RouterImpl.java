@@ -394,10 +394,15 @@ public class RouterImpl implements Router {
     public void received(UpnpStream stream) {
         if (!enabled) {
             logger.debug("Router disabled, ignoring incoming: {}", stream);
+            stream.rejected(new RejectedExecutionException("Router is disabled"));
             return;
         }
         logger.debug("Received synchronous stream: {}", stream);
-        getConfiguration().getSyncProtocolExecutorService().execute(stream);
+        try {
+            getConfiguration().getSyncProtocolExecutorService().execute(stream);
+        } catch (RejectedExecutionException e) {
+            stream.rejected(e);
+        }
     }
 
     /**

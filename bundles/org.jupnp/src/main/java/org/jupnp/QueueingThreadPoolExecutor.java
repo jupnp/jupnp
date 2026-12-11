@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
+import org.jupnp.transport.spi.UpnpStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -192,6 +193,8 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
                 // do not leave the caller of submit() waiting for a task that will never be executed
                 ((Future<?>) runnable).cancel(false);
             }
+            // nor the client of an HTTP request waiting for its response
+            rejectStream(runnable);
             if (runnable instanceof RejectableTask) {
                 throw new RejectedExecutionException("Queue of thread pool '" + threadPoolName + "' is full");
             }
@@ -235,8 +238,15 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
             if (!isShutdown()) {
                 addToQueue(command);
             } else {
+                rejectStream(command);
                 rejectAfterShutdown(command);
             }
+        }
+    }
+
+    private static void rejectStream(Runnable runnable) {
+        if (runnable instanceof UpnpStream) {
+            ((UpnpStream) runnable).rejected(new RejectedExecutionException("Thread pool rejected HTTP stream"));
         }
     }
 
@@ -352,6 +362,7 @@ public class QueueingThreadPoolExecutor extends ThreadPoolExecutor {
                 QueueingThreadPoolExecutor queueingThreadPoolExecutor = (QueueingThreadPoolExecutor) threadPoolExecutor;
                 queueingThreadPoolExecutor.addToQueue(runnable);
             } else {
+                rejectStream(runnable);
                 rejectAfterShutdown(runnable);
             }
         }
