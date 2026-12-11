@@ -7,7 +7,7 @@
   <parent>
     <groupId>org.jupnp</groupId>
     <artifactId>jupnp</artifactId>
-    <version>4.0.0-SNAPSHOT</version>
+    <version>4.0.0.M2</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
