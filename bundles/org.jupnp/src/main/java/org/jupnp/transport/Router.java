@@ -163,6 +163,15 @@ public interface Router {
     StreamResponseMessage send(StreamRequestMessage msg) throws RouterException;
 
     /**
+     * The time after which {@link #send(StreamRequestMessage)} gives up waiting for a response.
+     *
+     * @return The request timeout of the stream client in seconds, or <code>0</code> if it is not known.
+     */
+    default int getStreamRequestTimeoutSeconds() {
+        return 0;
+    }
+
+    /**
      * <p>
      * Call this method to broadcast a UDP message to all hosts on the network.
      * </p>

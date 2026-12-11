@@ -49,6 +49,15 @@ abstract class RegistryItems<D extends Device, S extends GENASubscription> {
         return deviceItems;
     }
 
+    void addDeviceItem(RegistryItem<UDN, D> item) {
+        deviceItems.remove(item);
+        deviceItems.add(item);
+    }
+
+    boolean removeDeviceItem(UDN udn) {
+        return deviceItems.remove(new RegistryItem<>(udn));
+    }
+
     Set<RegistryItem<String, S>> getSubscriptionItems() {
         return subscriptionItems;
     }

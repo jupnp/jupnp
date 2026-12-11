@@ -127,6 +127,16 @@ public class RegistryImpl implements Registry {
     protected final ReentrantReadWriteLock localItemsLock = new ReentrantReadWriteLock(true);
     protected final RemoteItems remoteItems = new RemoteItems(this);
     protected final LocalItems localItems = new LocalItems(this);
+    // One for each of the executors, so a notification is always delivered by a thread of the executor it is meant for
+    final ListenerNotifications<RemoteDevice> remoteListenerNotifications = new ListenerNotifications<>(
+            this::isRegisteredListener, this::getRemoteDevices,
+            (listener, device) -> listener.remoteDeviceAdded(this, device),
+            (listener, device) -> listener.remoteDeviceUpdated(this, device),
+            (listener, device) -> listener.remoteDeviceRemoved(this, device));
+    final ListenerNotifications<LocalDevice> localListenerNotifications = new ListenerNotifications<>(
+            this::isRegisteredListener, this::getLocalDevices,
+            (listener, device) -> listener.localDeviceAdded(this, device), (listener, device) -> {
+            }, (listener, device) -> listener.localDeviceRemoved(this, device));
 
     // #################################################################################################
 
@@ -137,7 +147,23 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void removeListener(RegistryListener listener) {
-        registryListeners.remove(listener);
+        for (RegistryListener registered : registryListeners) {
+            if (registered.equals(listener) && registryListeners.remove(registered)) {
+                remoteListenerNotifications.forget(registered);
+                localListenerNotifications.forget(registered);
+                return;
+            }
+        }
+    }
+
+    private boolean isRegisteredListener(RegistryListener listener) {
+        // The notification state of a listener belongs to the registered instance, as in removeListener()
+        for (RegistryListener registered : getListeners()) {
+            if (registered == listener) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -585,14 +611,36 @@ public class RegistryImpl implements Registry {
         try {
             // The device might have been removed while the subscription request was outstanding, nothing
             // would remove (or deliver an event to) its subscription then
-            RemoteDevice root = subscription.getService().getDevice().getRoot();
-            if (remoteItems.get(root.getIdentity().getUdn(), true) != root) {
+            RemoteService service = subscription.getService();
+            RemoteDevice root = service.getDevice().getRoot();
+            RemoteDevice registered = remoteItems.get(root.getIdentity().getUdn(), true);
+            if (registered != root && (registered == null || !registered.isSameRegistration(root)
+                    || !hasUnchangedSubscriptionEndpoint(registered, service))) {
                 return false;
             }
             return remoteItems.addSubscription(subscription);
         } finally {
             remoteItemsLock.writeLock().unlock();
         }
+    }
+
+    boolean hasUnchangedSubscriptionEndpoint(RemoteDevice registered, RemoteService original) {
+        RemoteDevice owner = registered.findDevice(original.getDevice().getIdentity().getUdn());
+        if (owner == null) {
+            return false;
+        }
+        for (RemoteService service : owner.getServices()) {
+            if (service != null && service.getServiceId().equals(original.getServiceId())
+                    && service.getServiceType().equals(original.getServiceType())) {
+                try {
+                    return owner.normalizeURI(service.getEventSubscriptionURI()).toExternalForm().equals(
+                            original.getDevice().normalizeURI(original.getEventSubscriptionURI()).toExternalForm());
+                } catch (IllegalArgumentException e) {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     boolean removeRemoteSubscriptionIfCurrent(RegistryItem<String, RemoteGENASubscription> expected) {

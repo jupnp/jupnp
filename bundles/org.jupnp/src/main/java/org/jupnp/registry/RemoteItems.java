@@ -17,6 +17,8 @@ package org.jupnp.registry;
 
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -31,6 +33,7 @@ import org.jupnp.model.gena.RemoteGENASubscription;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
+import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.resource.Resource;
 import org.jupnp.model.types.UDN;
 import org.slf4j.Logger;
@@ -58,6 +61,10 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
      * namespace, then it is added to the registry and listeners are notified that a new fully described remote
      * device is now available.
      * </p>
+     * <p>
+     * A device with incomplete service metadata is replaced when another retrieval makes progress. A retry that
+     * added no services only updates retry progress and the registered device's expiration.
+     * </p>
      *
      * @param device The remote device to be added
      */
@@ -71,13 +78,30 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
      */
     void add(final RemoteDevice device, long descriptorSize) {
 
-        if (update(device.getIdentity())) {
+        RemoteDevice registeredDevice = get(device.getIdentity().getUdn(), true);
+        final RemoteDevice replacedDevice;
+        RemoteDevice.DescriptorRetry oldRetry = registeredDevice == null ? null : registeredDevice.getDescriptorRetry();
+        RemoteDevice.DescriptorRetry newRetry = device.getDescriptorRetry();
+        if (oldRetry != null && sameDescriptorLocation(registeredDevice, device)) {
+            if (newRetry == null || newRetry.describedServices > oldRetry.describedServices) {
+                replacedDevice = registeredDevice;
+            } else {
+                registeredDevice.setDescriptorRetry(new RemoteDevice.DescriptorRetry(newRetry.nextAttemptNanos,
+                        newRetry.nextServiceIndex, oldRetry.describedServices));
+                replacedDevice = null;
+            }
+        } else {
+            replacedDevice = null;
+        }
+
+        if (replacedDevice == null && update(device.getIdentity())) {
             logger.trace("Ignoring addition, device already registered: {}", device);
             return;
         }
 
-        // Anybody on the network can announce devices, don't keep any number of them
-        if (registry.getConfiguration() != null
+        // Anybody on the network can announce devices, don't keep any number of them. A device which replaces the
+        // registered one with the same UDN takes its place.
+        if (replacedDevice == null && registry.getConfiguration() != null
                 && getDeviceItems().size() >= registry.getConfiguration().getRemoteDeviceMaxCount()) {
             throw new RegistrationException("Maximum number of remote devices registered ("
                     + registry.getConfiguration().getRemoteDeviceMaxCount() + "), not adding: " + device);
@@ -85,13 +109,40 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
         checkDescriptorSize(device, descriptorSize);
 
         Resource[] resources = getResources(device);
+        List<Resource> replacedResources = replacedDevice != null ? Arrays.asList(getResources(replacedDevice))
+                : Collections.emptyList();
 
         for (Resource deviceResource : resources) {
             logger.trace("Validating remote device resource; {}", deviceResource);
-            if (registry.getResource(deviceResource.getPathQuery()) != null) {
+            if (registry.getResource(deviceResource.getPathQuery()) != null
+                    && !replacedResources.contains(deviceResource)) {
                 throw new RegistrationException(
                         "URI namespace conflict with already registered resource: " + deviceResource);
             }
+        }
+
+        if (replacedDevice != null) {
+            logger.trace("Replacing remote device with newly described services: {}", replacedDevice);
+            for (Resource resource : replacedResources) {
+                registry.removeResource(resource);
+            }
+            // A metadata upgrade is not a device departure. A subscription stays valid if the new graph still
+            // has its service with the same event subscription URL: renewals go to that URL and events arrive at
+            // a callback path made of the device UDN and the service ID. Any other subscription would be renewed
+            // at an endpoint the device no longer describes, it ends as if the device had been removed.
+            Iterator<RegistryItem<String, RemoteGENASubscription>> it = getSubscriptionItems().iterator();
+            while (it.hasNext()) {
+                final RemoteGENASubscription subscription = it.next().getItem();
+                RemoteService service = subscription.getService();
+                if (service.getDevice().getRoot().getIdentity().getUdn().equals(replacedDevice.getIdentity().getUdn())
+                        && !registry.hasUnchangedSubscriptionEndpoint(device, service)) {
+                    logger.trace("Removing outgoing subscription of replaced service: {}", subscription);
+                    it.remove();
+                    registry.getConfiguration().getRemoteListenerExecutor()
+                            .execute(() -> subscription.end(CancelReason.DEVICE_WAS_REMOVED, null));
+                }
+            }
+            device.continueRegistrationOf(replacedDevice);
         }
 
         for (Resource validatedResource : resources) {
@@ -103,7 +154,7 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
                 getMaxAgeSeconds(device.getIdentity()));
         logger.trace("Adding hydrated remote device to registry with {} seconds expiration: {}",
                 item.getExpirationDetails().getMaxAgeSeconds(), device);
-        getDeviceItems().add(item);
+        addDeviceItem(item);
         setDescriptorSize(device.getIdentity().getUdn(), descriptorSize);
 
         if (logger.isTraceEnabled()) {
@@ -120,9 +171,15 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
         // Only notify the listeners when the device is fully usable
         logger.trace("Completely hydrated remote device graph available, calling listeners: {}", device);
         for (final RegistryListener listener : registry.getListeners()) {
-            registry.getConfiguration().getRemoteListenerExecutor()
-                    .execute(() -> listener.remoteDeviceAdded(registry, device));
+            registry.remoteListenerNotifications.added(registry.getConfiguration().getRemoteListenerExecutor(),
+                    listener, device, replacedDevice);
         }
+    }
+
+    private static boolean sameDescriptorLocation(RemoteDevice first, RemoteDevice second) {
+        URL location = first.getIdentity().getDescriptorURL();
+        URL other = second.getIdentity().getDescriptorURL();
+        return location != null && other != null && location.toExternalForm().equals(other.toExternalForm());
     }
 
     boolean update(RemoteDeviceIdentity rdIdentity) {
@@ -161,13 +218,12 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
                     getMaxAgeSeconds(rdIdentity));
 
             logger.trace("Updating expiration of: {}", registeredRemoteDevice);
-            getDeviceItems().remove(item);
-            getDeviceItems().add(item);
+            addDeviceItem(item);
 
             logger.trace("Remote device updated, calling listeners: {}", registeredRemoteDevice);
             for (final RegistryListener listener : registry.getListeners()) {
-                registry.getConfiguration().getRemoteListenerExecutor()
-                        .execute(() -> listener.remoteDeviceUpdated(registry, item.getItem()));
+                registry.remoteListenerNotifications.updated(registry.getConfiguration().getRemoteListenerExecutor(),
+                        listener, item.getItem());
             }
 
             return true;
@@ -240,17 +296,16 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
                 }
             }
 
+            removeDeviceItem(registeredDevice.getIdentity().getUdn());
+            setDescriptorSize(registeredDevice.getIdentity().getUdn(), 0);
+
             // Only notify listeners if we are NOT in the process of shutting down the registry
             if (!shuttingDown) {
                 for (final RegistryListener listener : registry.getListeners()) {
-                    registry.getConfiguration().getRemoteListenerExecutor()
-                            .execute(() -> listener.remoteDeviceRemoved(registry, registeredDevice));
+                    registry.remoteListenerNotifications.removed(
+                            registry.getConfiguration().getRemoteListenerExecutor(), listener, registeredDevice);
                 }
             }
-
-            // Finally, remove the device from the registry
-            getDeviceItems().remove(new RegistryItem<>(registeredDevice.getIdentity().getUdn()));
-            setDescriptorSize(registeredDevice.getIdentity().getUdn(), 0);
 
             return true;
         }

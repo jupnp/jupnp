@@ -24,11 +24,14 @@ import org.junit.jupiter.api.Test;
 import org.jupnp.UpnpService;
 import org.jupnp.data.SampleData;
 import org.jupnp.data.SampleDeviceRoot;
+import org.jupnp.mock.MockRouter;
 import org.jupnp.mock.MockUpnpService;
 import org.jupnp.model.Constants;
 import org.jupnp.model.message.IncomingDatagramMessage;
+import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.model.message.discovery.IncomingSearchResponse;
+import org.jupnp.model.message.header.ContentTypeHeader;
 import org.jupnp.model.message.header.EXTHeader;
 import org.jupnp.model.message.header.HostHeader;
 import org.jupnp.model.message.header.LocationHeader;
@@ -39,6 +42,9 @@ import org.jupnp.model.message.header.USNRootDeviceHeader;
 import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.model.profile.RemoteClientInfo;
+import org.jupnp.model.types.UDN;
+import org.jupnp.protocol.RetrieveRemoteDescriptors;
 
 /**
  * @author Christian Bauer
@@ -138,6 +144,74 @@ class SearchResponseTest {
         assertEquals(1, upnpService.getRegistry().getRemoteDevices().size());
 
         upnpService.shutdown();
+    }
+
+    @Test
+    void receivedResponseAfterFailedServiceDescription() throws Exception {
+        final RemoteDevice hydratedDevice = SampleData.createRemoteDevice();
+
+        MockUpnpService upnpService = new MockUpnpService() {
+            @Override
+            protected MockRouter createRouter() {
+                return new MockRouter(getConfiguration(), getProtocolFactory()) {
+                    @Override
+                    public StreamResponseMessage[] getStreamResponseMessages() {
+                        try {
+                            StreamResponseMessage deviceDescriptor = new StreamResponseMessage(
+                                    getConfiguration().getDeviceDescriptorBinderUDA10().generate(hydratedDevice,
+                                            new RemoteClientInfo(), getConfiguration().getNamespace()),
+                                    ContentTypeHeader.DEFAULT_CONTENT_TYPE_UTF8);
+                            StreamResponseMessage[] messages = new StreamResponseMessage[6];
+                            messages[0] = deviceDescriptor;
+                            messages[4] = deviceDescriptor;
+                            // The first service fails initially. The others work and need no second request.
+                            int[] responseIndexes = { 5, 2, 3 };
+                            for (int i = 0; i < responseIndexes.length; i++) {
+                                messages[responseIndexes[i]] = new StreamResponseMessage(
+                                        getConfiguration().getServiceDescriptorBinderUDA10()
+                                                .generate(hydratedDevice.findServices()[i]),
+                                        ContentTypeHeader.DEFAULT_CONTENT_TYPE_UTF8);
+                            }
+                            return messages;
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                    }
+                };
+            }
+        };
+        upnpService.startup();
+
+        RemoteDevice rd = new RemoteDevice(SampleData.createRemoteDeviceIdentity());
+        UDN udn = rd.getIdentity().getUdn();
+
+        // The device is added to the registry although its services could not be described
+        new RetrieveRemoteDescriptors(upnpService, rd).run();
+        assertEquals(4, upnpService.getRouter().getSentStreamRequestMessages().size());
+        assertEquals(1, upnpService.getRegistry().getRemoteDevices().size());
+        RemoteDevice partial = upnpService.getRegistry().getRemoteDevice(udn, true);
+        assertEquals(2, partial.findServices().length);
+        assertEquals(2, partial.getDescriptorRetry().describedServices);
+
+        IncomingSearchResponse msg = createResponseMessage(new STAllHeader());
+        msg.getHeaders().add(UpnpHeader.Type.USN, new USNRootDeviceHeader(udn));
+        msg.getHeaders().add(UpnpHeader.Type.LOCATION, new LocationHeader(SampleDeviceRoot.getDeviceDescriptorURL()));
+        msg.getHeaders().add(UpnpHeader.Type.MAX_AGE, new MaxAgeHeader(rd.getIdentity().getMaxAgeSeconds()));
+
+        upnpService.getProtocolFactory().createReceivingAsync(msg).run();
+        assertEquals(4, upnpService.getRouter().getSentStreamRequestMessages().size());
+
+        // It is replaced once the missing service responds.
+        partial.setDescriptorRetry(new RemoteDevice.DescriptorRetry(System.nanoTime(), 0, 2));
+        upnpService.getProtocolFactory().createReceivingAsync(msg).run();
+        assertEquals(6, upnpService.getRouter().getSentStreamRequestMessages().size());
+        assertEquals(1, upnpService.getRegistry().getRemoteDevices().size());
+        assertEquals(3, upnpService.getRegistry().getRemoteDevice(udn, true).findServices().length);
+        assertNull(upnpService.getRegistry().getRemoteDevice(udn, true).getDescriptorRetry());
+
+        // From now on it is a known device
+        upnpService.getProtocolFactory().createReceivingAsync(msg).run();
+        assertEquals(6, upnpService.getRouter().getSentStreamRequestMessages().size());
     }
 
     protected IncomingSearchResponse createResponseMessage(UpnpHeader stHeader) throws UnknownHostException {

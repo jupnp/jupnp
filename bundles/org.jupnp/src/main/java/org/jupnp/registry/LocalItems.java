@@ -119,8 +119,8 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
         }
 
         for (final RegistryListener listener : registry.getListeners()) {
-            registry.getConfiguration().getRegistryListenerExecutor()
-                    .execute(() -> listener.localDeviceAdded(registry, localDevice));
+            registry.localListenerNotifications.added(registry.getConfiguration().getRegistryListenerExecutor(),
+                    listener, localDevice, null);
         }
     }
 
@@ -179,8 +179,8 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
 
             if (!shuttingDown) {
                 for (final RegistryListener listener : registry.getListeners()) {
-                    registry.getConfiguration().getRegistryListenerExecutor()
-                            .execute(() -> listener.localDeviceRemoved(registry, localDevice));
+                    registry.localListenerNotifications
+                            .removed(registry.getConfiguration().getRegistryListenerExecutor(), listener, localDevice);
                 }
             }
 

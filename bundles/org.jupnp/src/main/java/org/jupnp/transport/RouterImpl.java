@@ -45,6 +45,7 @@ import org.jupnp.transport.spi.MulticastReceiver;
 import org.jupnp.transport.spi.NetworkAddressFactory;
 import org.jupnp.transport.spi.NoNetworkException;
 import org.jupnp.transport.spi.StreamClient;
+import org.jupnp.transport.spi.StreamClientConfiguration;
 import org.jupnp.transport.spi.StreamServer;
 import org.jupnp.transport.spi.UpnpStream;
 import org.jupnp.util.Exceptions;
@@ -469,6 +470,25 @@ public class RouterImpl implements Router {
                 logger.debug("Router disabled, not sending stream request: {}", msg);
                 return null;
             }
+        } finally {
+            unlock(readLock);
+        }
+    }
+
+    @Override
+    public int getStreamRequestTimeoutSeconds() {
+        try {
+            lock(readLock);
+        } catch (RouterException e) {
+            if (e.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return 0;
+        }
+        try {
+            StreamClientConfiguration clientConfiguration = streamClient == null ? null
+                    : streamClient.getConfiguration();
+            return clientConfiguration == null ? 0 : clientConfiguration.getTimeoutSeconds();
         } finally {
             unlock(readLock);
         }

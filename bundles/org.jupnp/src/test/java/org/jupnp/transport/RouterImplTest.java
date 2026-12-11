@@ -84,6 +84,7 @@ import org.jupnp.transport.spi.InitializationException;
 import org.jupnp.transport.spi.MulticastReceiver;
 import org.jupnp.transport.spi.NetworkAddressFactory;
 import org.jupnp.transport.spi.StreamClient;
+import org.jupnp.transport.spi.StreamClientConfiguration;
 import org.jupnp.transport.spi.StreamServer;
 import org.jupnp.transport.spi.UpnpStream;
 
@@ -186,6 +187,44 @@ class RouterImplTest {
             assertFalse(router.isEnabled());
             assertEquals(1, receiverStops.get(),
                     "multicast receiver must be stopped despite the failing stream server");
+        } finally {
+            configuration.shutdown();
+        }
+    }
+
+    /**
+     * The request timeout is the one of the stream client in use, and not known while there is no stream client.
+     */
+    @Test
+    void streamRequestTimeoutIsTheOneOfTheStreamClient() throws Exception {
+        StreamClientConfiguration clientConfiguration = proxy(StreamClientConfiguration.class,
+                (proxy, method, args) -> "getTimeoutSeconds".equals(method.getName()) ? 7 : null);
+        TestConfiguration configuration = new TestConfiguration(loopbackInterface(), new AtomicInteger()) {
+            @Override
+            public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
+                return proxy(StreamServer.class,
+                        (proxy, method, args) -> "getPort".equals(method.getName()) ? 8080 : null);
+            }
+
+            @Override
+            public StreamClient createStreamClient() {
+                return proxy(StreamClient.class, (proxy, method, args) -> {
+                    if ("getConfiguration".equals(method.getName())) {
+                        return clientConfiguration;
+                    }
+                    return null;
+                });
+            }
+        };
+        try {
+            RouterImpl router = new RouterImpl(configuration, null);
+            assertEquals(0, router.getStreamRequestTimeoutSeconds());
+
+            assertTrue(router.enable());
+            assertEquals(7, router.getStreamRequestTimeoutSeconds());
+
+            assertTrue(router.disable());
+            assertEquals(0, router.getStreamRequestTimeoutSeconds());
         } finally {
             configuration.shutdown();
         }

@@ -40,6 +40,45 @@ import org.jupnp.util.URIUtil;
  */
 public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, RemoteService> {
 
+    private volatile DescriptorRetry descriptorRetry;
+    private Object registration = new Object();
+
+    /** Keeps in-flight operations on an unchanged service valid during progressive descriptor hydration. */
+    public void continueRegistrationOf(RemoteDevice previous) {
+        registration = previous.registration;
+    }
+
+    public boolean isSameRegistration(RemoteDevice other) {
+        return registration == other.registration;
+    }
+
+    /**
+     * Progress through service descriptor discovery for a registered, partially described root device.
+     */
+    public static final class DescriptorRetry {
+        public final long nextAttemptNanos;
+        public final int nextServiceIndex;
+        public final int describedServices;
+
+        public DescriptorRetry(long nextAttemptNanos, int nextServiceIndex, int describedServices) {
+            this.nextAttemptNanos = nextAttemptNanos;
+            this.nextServiceIndex = nextServiceIndex;
+            this.describedServices = describedServices;
+        }
+
+        public boolean isDue(long now) {
+            return now - nextAttemptNanos >= 0;
+        }
+    }
+
+    public DescriptorRetry getDescriptorRetry() {
+        return descriptorRetry;
+    }
+
+    public void setDescriptorRetry(DescriptorRetry descriptorRetry) {
+        this.descriptorRetry = descriptorRetry;
+    }
+
     public RemoteDevice(RemoteDeviceIdentity identity) throws ValidationException {
         super(identity);
     }
