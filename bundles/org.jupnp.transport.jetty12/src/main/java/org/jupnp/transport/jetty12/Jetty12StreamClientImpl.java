@@ -16,12 +16,14 @@
 package org.jupnp.transport.jetty12;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.StringRequestContent;
+import org.eclipse.jetty.http.HttpCookieStore;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
@@ -58,6 +60,7 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
         this.configuration = configuration;
 
         httpClient = new HttpClient();
+        httpClient.setHttpCookieStore(new HttpCookieStore.Empty());
         // Redirects would bypass the HTTPS check in AbstractStreamClient.
         httpClient.setFollowRedirects(false);
 
@@ -65,6 +68,10 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
         // do our own expiration checking
         httpClient.setConnectTimeout((getConfiguration().getTimeoutSeconds() + 5) * 1000L);
         httpClient.setMaxConnectionsPerDestination(2);
+        // A response may take as long as the request timeout, an idle connection must not be closed before that
+        httpClient
+                .setIdleTimeout(TimeUnit.SECONDS.toMillis(Math.max(60L, getConfiguration().getTimeoutSeconds() + 5L)));
+        httpClient.setDestinationIdleTimeout(TimeUnit.SECONDS.toMillis(10));
 
         int cpus = Runtime.getRuntime().availableProcessors();
         int maxThreads = 5 * cpus;

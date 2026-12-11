@@ -18,6 +18,7 @@ package org.jupnp.transport.jetty9;
 import static org.eclipse.jetty.http.HttpHeader.CONNECTION;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.api.ContentProvider;
@@ -66,6 +67,12 @@ public class Jetty9StreamClientImpl extends AbstractStreamClient<Jetty9StreamCli
         // do our own expiration checking
         httpClient.setConnectTimeout((getConfiguration().getTimeoutSeconds() + 5) * 1000);
         httpClient.setMaxConnectionsPerDestination(2);
+        // A response may take as long as the request timeout, an idle connection must not be closed before that
+        httpClient
+                .setIdleTimeout(TimeUnit.SECONDS.toMillis(Math.max(60L, getConfiguration().getTimeoutSeconds() + 5L)));
+        // Exists in all Jetty 9.4 releases, unlike setDestinationIdleTimeout(long) to which newer releases delegate
+        // with a timeout of 10 seconds. Older releases remove a destination when its last connection is closed.
+        httpClient.setRemoveIdleDestinations(true);
 
         int cpus = Runtime.getRuntime().availableProcessors();
         int maxThreads = 5 * cpus;
@@ -80,6 +87,7 @@ public class Jetty9StreamClientImpl extends AbstractStreamClient<Jetty9StreamCli
         }
 
         try {
+            httpClient.setCookieStore(new org.eclipse.jetty.util.HttpCookieStore.Empty());
             httpClient.start();
         } catch (final Exception e) {
             logger.error("Failed to instantiate HTTP client", e);
