@@ -15,11 +15,11 @@
  */
 package org.jupnp.protocol;
 
-import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URL;
+import java.nio.channels.DatagramChannel;
 import java.util.List;
 
 import org.jupnp.UpnpService;
@@ -251,11 +251,13 @@ public class ProtocolFactoryImpl implements ProtocolFactory {
      *         address on which that host can reach us, or <code>null</code> if it can't be determined.
      */
     protected InetAddress getLocalAddressFacing(URL url) {
-        try (DatagramSocket socket = new DatagramSocket()) {
-            // Connecting a datagram socket sends nothing, it only selects the route and with it the local address. The
-            // port makes no difference, this is the one of the discard service.
-            socket.connect(new InetSocketAddress(url.getHost(), 9));
-            InetAddress localAddress = socket.getLocalAddress();
+        // A channel is required: before Java 15 a DatagramSocket of its own is not connected natively on macOS, its
+        // local address then remains the wildcard address.
+        try (DatagramChannel channel = DatagramChannel.open()) {
+            // Connecting a datagram channel sends nothing, it only selects the route and with it the local address.
+            // The port makes no difference, this is the one of the discard service.
+            channel.connect(new InetSocketAddress(url.getHost(), 9));
+            InetAddress localAddress = channel.socket().getLocalAddress();
             return localAddress == null || localAddress.isAnyLocalAddress() ? null : localAddress;
         } catch (Exception e) {
             logger.debug("Can't determine the local address facing: {}", url, e);
