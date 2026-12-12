@@ -290,7 +290,9 @@ public class RouterImpl implements Router {
 
     private InetAddress selectUnicastAddress(InetAddress preferred, InetAddress destination,
             boolean requireStreamServer) {
-        if (datagramIOs.containsKey(preferred) && (!requireStreamServer || streamServers.containsKey(preferred))) {
+        // A socket can't send to a destination in another address family than the one of its bound address
+        if (datagramIOs.containsKey(preferred) && preferred.getAddress().length == destination.getAddress().length
+                && (!requireStreamServer || streamServers.containsKey(preferred))) {
             return preferred;
         }
 
@@ -413,7 +415,8 @@ public class RouterImpl implements Router {
      * A unicast datagram (e.g. a search response) is sent only once, otherwise its destination would receive one
      * copy for each bound address. It is sent with the <code>DatagramIO</code> bound to the
      * {@link OutgoingDatagramMessage#getLocalAddress() local address} of the message. If that address is not
-     * bound, look for a bound address on the receiving network.
+     * bound, look for a bound address on the receiving network. It is not sent if no bound address is in the
+     * address family of its destination.
      * </p>
      *
      * @param msg The UDP datagram message to send.

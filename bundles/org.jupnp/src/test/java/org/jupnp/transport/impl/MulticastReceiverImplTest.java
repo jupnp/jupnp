@@ -288,6 +288,75 @@ class MulticastReceiverImplTest {
     }
 
     /**
+     * A wildcard socket is a dual-stack socket on most platforms, which also receives the unicast datagrams sent to
+     * the IPv6 addresses of the host. Their source can't be answered with a socket bound to an IPv4 address.
+     */
+    @Test
+    void wildcardFallbackReceiverIgnoresDatagramFromIPv6Source() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        NetworkAddressFactoryImpl addressFactory = new NetworkAddressFactoryImpl() {
+            @Override
+            protected void discoverNetworkInterfaces() {
+                networkInterfaces.add(loopbackInterface);
+            }
+
+            @Override
+            protected void discoverBindAddresses() {
+                bindAddresses.add(loopback);
+            }
+        };
+        assumeTrue(!addressFactory.hasNetworkAllowlist(), "no allowlist must be configured by system properties");
+
+        // Not every host has an IPv6 address to send from, so the source of the first datagram is replaced
+        InetAddress ipv6Source = InetAddress.getByName("fe80::1");
+        AtomicBoolean sourceReplaced = new AtomicBoolean();
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws IOException {
+                if (address.getAddress().isMulticastAddress()) {
+                    throw new BindException("Multicast group binding unavailable");
+                }
+                return super.bindSocket(address);
+            }
+
+            @Override
+            MulticastSocket createUnboundSocket() throws IOException {
+                return new MulticastSocket((SocketAddress) null) {
+                    @Override
+                    public void receive(DatagramPacket datagram) throws IOException {
+                        super.receive(datagram);
+                        if (sourceReplaced.compareAndSet(false, true)) {
+                            datagram.setAddress(ipv6Source);
+                        }
+                    }
+                };
+            }
+        };
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, loopbackInterface, received, addressFactory);
+        MulticastSocket socket = receiver.socket;
+        Thread worker = start(receiver);
+        try {
+            assertTrue(socket.getLocalAddress().isAnyLocalAddress());
+
+            sendSearch(loopback, socket.getLocalPort(), USABLE_ADDRESS_MX + 1);
+            sendSearch(loopback, socket.getLocalPort(), USABLE_ADDRESS_MX);
+
+            IncomingDatagramMessage<UpnpRequest> search = received.poll(5, TimeUnit.SECONDS);
+            assertNotNull(search, "The wildcard SSDP receiver should receive the search from the IPv4 source");
+            assertTrue(sourceReplaced.get());
+            assertEquals(USABLE_ADDRESS_MX, new IncomingSearchRequest(search).getMX(),
+                    "The search from the IPv6 source must be ignored");
+            assertEquals(loopback, search.getSourceAddress());
+            assertNull(received.poll(), "The search must be received only once");
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, socket, Collections.emptyList());
+    }
+
+    /**
      * Nothing restarts the receiving loop, so a failure while one datagram is handled (here an Error, as thrown by
      * any allocation while the heap is exhausted for a moment) must not end the reception of the next datagrams.
      */

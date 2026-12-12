@@ -61,6 +61,7 @@ import org.jupnp.model.Constants;
 import org.jupnp.model.Location;
 import org.jupnp.model.NetworkAddress;
 import org.jupnp.model.message.IncomingDatagramMessage;
+import org.jupnp.model.message.OutgoingDatagramMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.discovery.IncomingSearchRequest;
 import org.jupnp.model.message.discovery.OutgoingSearchRequest;
@@ -225,6 +226,63 @@ class RouterImplTest {
 
             assertTrue(router.disable());
             assertEquals(0, router.getStreamRequestTimeoutSeconds());
+        } finally {
+            configuration.shutdown();
+        }
+    }
+
+    /**
+     * A socket bound to an IPv4 address can't send to an IPv6 destination. A search received from such a source, e.g.
+     * with a dual-stack wildcard socket, is not answered instead of failing to send each of its responses.
+     */
+    @Test
+    void searchFromSourceInOtherAddressFamilyThanBoundAddressIsNotAnswered() throws Exception {
+        InetAddress boundAddress = InetAddress.getByName("10.99.0.1");
+        InetAddress ipv4Requester = InetAddress.getByName("10.99.0.2");
+        InetAddress ipv6Requester = InetAddress.getByName("fe80::1");
+        List<InetAddress> sentTo = new ArrayList<>();
+        TestConfiguration configuration = new TestConfiguration(loopbackInterface(), new AtomicInteger()) {
+            @Override
+            protected List<InetAddress> getBindAddresses() {
+                return List.of(boundAddress);
+            }
+
+            @Override
+            public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
+                return proxy(StreamServer.class,
+                        (proxy, method, args) -> "getPort".equals(method.getName()) ? 8080 : null);
+            }
+
+            @Override
+            public StreamClient createStreamClient() {
+                return proxy(StreamClient.class, (proxy, method, args) -> null);
+            }
+
+            @Override
+            public DatagramIO createDatagramIO(NetworkAddressFactory networkAddressFactory) {
+                return proxy(DatagramIO.class, (proxy, method, args) -> {
+                    if ("send".equals(method.getName())) {
+                        sentTo.add(((OutgoingDatagramMessage) args[0]).getDestinationAddress());
+                    }
+                    return null;
+                });
+            }
+        };
+        try {
+            RouterImpl router = new RouterImpl(configuration, null);
+            assertTrue(router.enable());
+            LocalDevice localDevice = SampleData.createLocalDevice();
+
+            assertEquals(1, router.getSearchResponseStreamServers(boundAddress, ipv4Requester).size());
+            router.send(createSearchResponse(boundAddress, ipv4Requester, localDevice));
+            assertEquals(List.of(ipv4Requester), sentTo);
+
+            sentTo.clear();
+            assertTrue(router.getSearchResponseStreamServers(boundAddress, ipv6Requester).isEmpty());
+            router.send(createSearchResponse(boundAddress, ipv6Requester, localDevice));
+            assertTrue(sentTo.isEmpty());
+
+            assertTrue(router.disable());
         } finally {
             configuration.shutdown();
         }
@@ -499,9 +557,13 @@ class RouterImplTest {
 
     private static OutgoingSearchResponseRootDevice createSearchResponse(InetAddress receivedOnAddress,
             LocalDevice localDevice) throws Exception {
+        return createSearchResponse(receivedOnAddress, InetAddress.getByName("10.99.0.2"), localDevice);
+    }
+
+    private static OutgoingSearchResponseRootDevice createSearchResponse(InetAddress receivedOnAddress,
+            InetAddress requester, LocalDevice localDevice) {
         IncomingDatagramMessage<UpnpRequest> searchRequest = new IncomingDatagramMessage<>(
-                new UpnpRequest(UpnpRequest.Method.MSEARCH), InetAddress.getByName("10.99.0.2"), 1900,
-                receivedOnAddress);
+                new UpnpRequest(UpnpRequest.Method.MSEARCH), requester, 1900, receivedOnAddress);
         return new OutgoingSearchResponseRootDevice(searchRequest,
                 new Location(new NetworkAddress(receivedOnAddress, 8080), "/desc"), localDevice);
     }

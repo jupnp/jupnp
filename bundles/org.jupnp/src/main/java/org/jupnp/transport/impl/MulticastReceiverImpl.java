@@ -121,6 +121,10 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
      * or address allowlist was configured. With an allowlist the socket is bound to a usable address of the network
      * interface instead, which on these platforms receives the datagrams sent to the group on this interface.
      * </p>
+     * <p>
+     * Whatever the socket is bound to, datagrams from a source which is not in the address family of the group are
+     * ignored when they are received.
+     * </p>
      */
     protected MulticastSocket createSocket() throws IOException {
         try {
@@ -259,9 +263,18 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
         logger.debug("Entering blocking receiving loop, listening for UDP datagrams on: {}",
                 boundAddress != null ? boundAddress : receivingSocket.getLocalAddress());
         DatagramReceiveLoop.receive(receivingSocket, () -> getConfiguration().getMaxDatagramBytes(), datagram -> {
+            boolean isIPv6 = multicastAddress.getAddress() instanceof Inet6Address;
+            // A wildcard socket is a dual-stack socket on most platforms: next to the datagrams sent to the IPv4
+            // group it receives the unicast datagrams sent to the IPv6 addresses of the host. They can't be
+            // answered, the sockets for sending are bound to addresses of the address family of the group.
+            if (datagram.getAddress() instanceof Inet6Address != isIPv6) {
+                logger.debug("Ignoring UDP datagram received from: {}:{}, not in the address family of group: {}",
+                        datagram.getAddress().getHostAddress(), datagram.getPort(), multicastAddress.getAddress());
+                return;
+            }
+
             InetAddress receivedOnLocalAddress = boundAddress != null ? boundAddress
-                    : networkAddressFactory.getLocalAddress(multicastInterface,
-                            multicastAddress.getAddress() instanceof Inet6Address, datagram.getAddress());
+                    : networkAddressFactory.getLocalAddress(multicastInterface, isIPv6, datagram.getAddress());
 
             logger.debug("UDP datagram received from: {}:{} on local interface: {} and address: {}",
                     datagram.getAddress().getHostAddress(), datagram.getPort(), multicastInterface.getDisplayName(),
