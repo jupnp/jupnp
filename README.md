@@ -11,7 +11,7 @@
 jUPnP is a Java UPnP library and has been forked from the no-longer maintained [Cling project](https://github.com/4thline/cling).
 
 You can use jUPnP in your code by adding a dependency on it and on one of its HTTP transports.
-See [Getting Started](https://www.jupnp.org/docs/next/getting-started/) for Maven and Gradle examples, and [Maven Central](https://central.sonatype.com/artifact/org.jupnp/org.jupnp) for the dependency syntax of other build tools.
+See [Getting Started](https://www.jupnp.org/docs/getting-started/) for Maven and Gradle examples, and [Maven Central](https://central.sonatype.com/artifact/org.jupnp/org.jupnp) for the dependency syntax of other build tools.
 
 Additional documentation is available on [www.jupnp.org](https://www.jupnp.org).
 

@@ -44,7 +44,7 @@ const config: Config = {
           sidebarPath: './sidebars.ts',
           editUrl: ({versionDocsDirPath, docPath}) => `https://github.com/jupnp/jupnp/edit/main/website/${versionDocsDirPath}/${docPath}`,
           includeCurrentVersion: true,
-          lastVersion: '3.x',
+          lastVersion: 'current',
           versions: {
             'current': {
               label: '4.x',
