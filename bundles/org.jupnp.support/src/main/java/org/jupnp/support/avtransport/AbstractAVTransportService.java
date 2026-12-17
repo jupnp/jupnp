@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -61,13 +61,13 @@ import org.jupnp.support.model.TransportStatus;
         @UpnpStateVariable(name = "PossiblePlaybackStorageMedia", sendEvents = false, datatype = "string", defaultValue = "NETWORK"),
         @UpnpStateVariable(name = "PossibleRecordStorageMedia", sendEvents = false, datatype = "string", defaultValue = "NOT_IMPLEMENTED"),
         @UpnpStateVariable( // TODO
-                name = "CurrentPlayMode", sendEvents = false, defaultValue = "NORMAL", allowedValuesEnum = PlayMode.class),
+                name = "CurrentPlayMode", sendEvents = false, defaultValue = "NORMAL", allowedValuesEnum = PlayMode.class, enforceAllowedValues = false),
         @UpnpStateVariable( // TODO
                 name = "TransportPlaySpeed", sendEvents = false, datatype = "string", defaultValue = "1"), // 1, 1/2, 2,
                                                                                                            // -1, 1/10,
                                                                                                            // etc.
         @UpnpStateVariable(name = "RecordMediumWriteStatus", sendEvents = false, defaultValue = "NOT_IMPLEMENTED", allowedValuesEnum = RecordMediumWriteStatus.class),
-        @UpnpStateVariable(name = "CurrentRecordQualityMode", sendEvents = false, defaultValue = "NOT_IMPLEMENTED", allowedValuesEnum = RecordQualityMode.class),
+        @UpnpStateVariable(name = "CurrentRecordQualityMode", sendEvents = false, defaultValue = "NOT_IMPLEMENTED", allowedValuesEnum = RecordQualityMode.class, enforceAllowedValues = false),
         @UpnpStateVariable(name = "PossibleRecordQualityModes", sendEvents = false, datatype = "string", defaultValue = "NOT_IMPLEMENTED"),
         @UpnpStateVariable(name = "NumberOfTracks", sendEvents = false, datatype = "ui4", defaultValue = "0"),
         @UpnpStateVariable(name = "CurrentTrack", sendEvents = false, datatype = "ui4", defaultValue = "0"),
@@ -100,16 +100,7 @@ import org.jupnp.support.model.TransportStatus;
                                                                                                        // Pause, Seek,
                                                                                                        // Next, Previous
                                                                                                        // and Record
-        @UpnpStateVariable(name = "A_ARG_TYPE_SeekMode", sendEvents = false, allowedValuesEnum = SeekMode.class), // The
-                                                                                                                  // 'type'
-                                                                                                                  // of
-                                                                                                                  // seek
-                                                                                                                  // we
-                                                                                                                  // can
-                                                                                                                  // perform
-                                                                                                                  // (or
-                                                                                                                  // should
-                                                                                                                  // perform)
+        @UpnpStateVariable(name = "A_ARG_TYPE_SeekMode", sendEvents = false, allowedValuesEnum = SeekMode.class, enforceAllowedValues = false),
         @UpnpStateVariable(name = "A_ARG_TYPE_SeekTarget", sendEvents = false, datatype = "string"), // The actual seek
                                                                                                      // (offset or
                                                                                                      // whatever) value

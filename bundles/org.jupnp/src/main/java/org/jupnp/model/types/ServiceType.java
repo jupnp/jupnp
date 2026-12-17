@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -33,18 +33,22 @@ import org.jupnp.util.SpecificationViolationReporter;
  */
 public class ServiceType {
 
-    public static final Pattern PATTERN = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+    // DOTALL: the trailing ".*" must also consume line terminators, otherwise matches() fails after the version
+    // number and backtracks over all of its digits (quadratic for a long run of digits)
+    public static final Pattern PATTERN = Pattern.compile(
+            "urn:(" + Constants.REGEX_NAMESPACE + "):service:(" + Constants.REGEX_TYPE + "):([0-9]+).*",
+            Pattern.DOTALL);
 
     // Note: 'serviceId' vs. 'service'
-    public static final Pattern BROKEN_PATTERN = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+    public static final Pattern BROKEN_PATTERN = Pattern.compile(
+            "urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(" + Constants.REGEX_TYPE + "):([0-9]+).*",
+            Pattern.DOTALL);
 
     public static final Pattern PATTERN_VIOLATION_1 = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(.+?):([0-9]+).*");
+            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(.+?):([0-9]+).*", Pattern.DOTALL);
 
     public static final Pattern PATTERN_VIOLATION_2 = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(.+?):([0-9]+).*");
+            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(.+?):([0-9]+).*", Pattern.DOTALL);
 
     public static final Pattern PATTERN_VIOLATION_FIX = Pattern.compile("[^a-zA-Z_0-9\\-]");
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -20,6 +20,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jupnp.model.Constants;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.types.DLNACaps;
@@ -198,6 +199,11 @@ public class DeviceDetails implements Validatable {
     @Override
     public List<ValidationError> validate() {
         List<ValidationError> errors = new ArrayList<>();
+
+        if (getBaseURL() != null && getBaseURL().toString().length() > Constants.MAX_DESCRIPTOR_URL_LENGTH) {
+            errors.add(new ValidationError(getClass(), "baseURL",
+                    "URL base is longer than " + Constants.MAX_DESCRIPTOR_URL_LENGTH + " characters"));
+        }
 
         if (getUpc() != null) {
             // This is broken in more than half of the devices I've tested, so let's not even bother with a warning

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -17,6 +17,9 @@ package org.jupnp.resources;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.time.Duration;
+
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.jupnp.UpnpService;
@@ -77,6 +80,33 @@ class InvalidUDA10DeviceDescriptorParsingTest {
                         return new RecoveringUDA10DeviceDescriptorBinderImpl();
                     }
                 })));
+    }
+
+    @Test
+    void readRecoveringFailureParserMessageQuotingDescriptor() throws Exception {
+        // The parser quotes the unsupported XML version in its message, so the sender of the descriptor chooses the
+        // text in which the recovering binder looks for an unbound namespace prefix
+        String descriptorXml = "<?xml version='" + "The prefix \"".repeat(20_000)
+                + "'?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"></root>";
+
+        assertRecoveringFailsInTime(descriptorXml);
+    }
+
+    @Test
+    void readRecoveringFailureMissingNamespaceWithoutClosingRoot() throws Exception {
+        // An unbound namespace prefix makes the recovering binder look for the body of the <root> element
+        String descriptorXml = "<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><dlna:X_DLNADOC/>"
+                + "<root>".repeat(40_000);
+
+        assertRecoveringFailsInTime(descriptorXml);
+    }
+
+    private void assertRecoveringFailsInTime(String descriptorXml) throws Exception {
+        RemoteDevice device = new RemoteDevice(SampleData.createRemoteDeviceIdentity());
+        DeviceDescriptorBinder binder = new RecoveringUDA10DeviceDescriptorBinderImpl();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> assertThrows(DescriptorBindingException.class, () -> binder.describe(device, descriptorXml)));
     }
 
     /* ############################## TEST SUCCESS ############################ */

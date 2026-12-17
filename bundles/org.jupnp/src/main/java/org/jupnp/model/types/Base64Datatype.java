@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -34,6 +34,9 @@ public class Base64Datatype extends AbstractDatatype<byte[]> {
     public byte[] valueOf(String s) throws InvalidValueException {
         if (s.isEmpty()) {
             return null;
+        }
+        if (s.endsWith("=") && s.length() % 4 != 0) {
+            throw new InvalidValueException("Padded base64 value must have a length that is a multiple of 4");
         }
         try {
             return Base64.getDecoder().decode(s);

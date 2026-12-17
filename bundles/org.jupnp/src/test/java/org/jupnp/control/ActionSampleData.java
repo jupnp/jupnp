@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -110,6 +110,42 @@ public class ActionSampleData {
         @UpnpAction(out = @UpnpOutputArgument(name = "SomeValue"))
         public String getSomeValue() {
             return someValue;
+        }
+    }
+
+    @org.jupnp.binding.annotations.UpnpService(serviceId = @UpnpServiceId("Dimming"), serviceType = @UpnpServiceType(value = "Dimming", version = 1))
+    public static class LocalTestServiceWithRestrictedValues {
+
+        @UpnpStateVariable(defaultValue = "0", sendEvents = false, allowedValueMinimum = 0, allowedValueMaximum = 100)
+        private int loadLevelTarget = 0;
+
+        @UpnpStateVariable(defaultValue = "Normal", sendEvents = false, allowedValues = { "Normal", "Inverted" })
+        private String mode = "Normal";
+
+        @UpnpAction
+        public void setLoadLevelTarget(@UpnpInputArgument(name = "NewLoadLevelTarget") int newLoadLevelTarget) {
+            loadLevelTarget = newLoadLevelTarget;
+        }
+
+        @UpnpAction(out = @UpnpOutputArgument(name = "RetLoadLevelTarget"))
+        public int getLoadLevelTarget() {
+            return loadLevelTarget;
+        }
+
+        @UpnpAction
+        public void setMode(@UpnpInputArgument(name = "NewMode") String newMode) {
+            mode = newMode;
+        }
+
+        @UpnpAction
+        public void setModeWithCustomFault(
+                @UpnpInputArgument(name = "NewMode", stateVariable = "Mode", allowedValueErrorCode = 710) String newMode) {
+            setMode(newMode);
+        }
+
+        @UpnpAction(out = @UpnpOutputArgument(name = "RetMode"))
+        public String getMode() {
+            return mode;
         }
     }
 

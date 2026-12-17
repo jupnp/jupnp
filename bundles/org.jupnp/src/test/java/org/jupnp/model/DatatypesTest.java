@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -24,6 +24,7 @@ import java.util.TimeZone;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.model.types.Base64Datatype;
+import org.jupnp.model.types.DLNACaps;
 import org.jupnp.model.types.DLNADoc;
 import org.jupnp.model.types.Datatype;
 import org.jupnp.model.types.DateTimeDatatype;
@@ -36,6 +37,12 @@ import org.jupnp.model.types.UnsignedIntegerOneByteDatatype;
 import org.jupnp.model.types.UnsignedIntegerTwoBytesDatatype;
 import org.jupnp.model.types.csv.CSVBoolean;
 import org.jupnp.model.types.csv.CSVString;
+import org.jupnp.util.SpecificationViolationReporter;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 class DatatypesTest {
 
@@ -211,10 +218,43 @@ class DatatypesTest {
     }
 
     @Test
+    void dateAndTimeTooLong() {
+        Datatype.Builtin[] builtins = { Datatype.Builtin.DATE, Datatype.Builtin.DATETIME, Datatype.Builtin.DATETIME_TZ,
+                Datatype.Builtin.TIME, Datatype.Builtin.TIME_TZ };
+        for (Datatype.Builtin builtin : builtins) {
+            DateTimeDatatype type = (DateTimeDatatype) builtin.getDatatype();
+            String wellFormed = type.getString(Calendar.getInstance());
+
+            // Trailing characters are still ignored, up to the maximum length
+            String longest = wellFormed + " ".repeat(DateTimeDatatype.MAX_VALUE_LENGTH - wellFormed.length());
+            assertNotNull(type.valueOf(longest));
+            assertThrows(InvalidValueException.class, () -> type.valueOf(longest + " "));
+
+            // A long run of digits must not reach the parser, it would be busy for seconds
+            String digits = "1".repeat(2_000_000);
+            assertThrows(InvalidValueException.class, () -> type.valueOf(digits));
+            assertThrows(InvalidValueException.class, () -> type.valueOf(wellFormed + digits));
+        }
+    }
+
+    @Test
     void base64() {
         Base64Datatype type = (Base64Datatype) Datatype.Builtin.BIN_BASE64.getDatatype();
         assertArrayEquals(new byte[] { 107, 86, -10 }, type.valueOf("a1b2"));
         assertEquals("a1b2", type.getString(new byte[] { 107, 86, -10 }));
+    }
+
+    @Test
+    void base64Padding() {
+        Base64Datatype type = (Base64Datatype) Datatype.Builtin.BIN_BASE64.getDatatype();
+        assertArrayEquals(new byte[] { 107, 86 }, type.valueOf("a1Y="));
+        assertArrayEquals(new byte[] { 107, 86 }, type.valueOf("a1Y"));
+        assertArrayEquals(new byte[] { 107 }, type.valueOf("aw=="));
+
+        for (String invalid : List.of("=", "a1b2=", "a1b2==", "aw=")) {
+            InvalidValueException e = assertThrows(InvalidValueException.class, () -> type.valueOf(invalid));
+            assertNull(e.getCause(), "value must be rejected before decoding");
+        }
     }
 
     @Test
@@ -254,6 +294,17 @@ class DatatypesTest {
     }
 
     @Test
+    void parseDLNACaps() {
+        String caps = "av-upload, image-upload" + ",audio-upload".repeat(62);
+        assertEquals(64, DLNACaps.valueOf(caps).getCaps().length);
+        assertEquals("image-upload", DLNACaps.valueOf(caps).getCaps()[1]);
+
+        assertThrows(InvalidValueException.class, () -> DLNACaps.valueOf(caps + ",audio-upload"));
+        // The separators are counted, empty entries too
+        assertThrows(InvalidValueException.class, () -> DLNACaps.valueOf(",".repeat(64)));
+    }
+
+    @Test
     void caseSensitivity() {
         Datatype.Builtin dt = Datatype.Builtin.getByDescriptorName("datetime");
         assertNotNull(dt);
@@ -275,5 +326,31 @@ class DatatypesTest {
         FloatDatatype dt = (FloatDatatype) Datatype.Builtin.R4.getDatatype();
         Float f = dt.valueOf("1.23456");
         assertEquals(1.23456f, f);
+    }
+
+    @Test
+    void reportsNegativeUnsignedIntegerInLimitedLengthAndOnOneLine() {
+        Logger logger = (Logger) LoggerFactory.getLogger(SpecificationViolationReporter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        SpecificationViolationReporter.enableReporting();
+        try {
+            UnsignedIntegerTwoBytesDatatype typeTwo = new UnsignedIntegerTwoBytesDatatype();
+            assertEquals(0L, typeTwo.valueOf("-1").getValue());
+            assertEquals(0L, typeTwo.valueOf("-2\r\n3\u00854\u20285\u20296\t7").getValue());
+            assertEquals(0L, typeTwo.valueOf("-" + "A".repeat(10000)).getValue());
+
+            assertEquals(3, appender.list.size());
+            assertEquals("UPnP specification violation: Invalid negative integer value '-1', assuming value 0!",
+                    appender.list.get(0).getFormattedMessage());
+            assertEquals(
+                    "UPnP specification violation: Invalid negative integer value '-2??3?4?5?6?7', assuming value 0!",
+                    appender.list.get(1).getFormattedMessage());
+            assertEquals("UPnP specification violation: Invalid negative integer value '-" + "A".repeat(31)
+                    + "...', assuming value 0!", appender.list.get(2).getFormattedMessage());
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }

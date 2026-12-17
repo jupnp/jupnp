@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -29,4 +29,10 @@ public @interface UpnpInputArgument {
     String[] aliases() default {};
 
     String stateVariable() default "";
+
+    /**
+     * Service-specific SOAP fault code for an input outside the related state variable's allowed values.
+     * The default uses the generic "Argument Value Out of Range" fault.
+     */
+    int allowedValueErrorCode() default 0;
 }

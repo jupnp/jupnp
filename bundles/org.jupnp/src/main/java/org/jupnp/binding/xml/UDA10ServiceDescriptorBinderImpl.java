@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -45,6 +45,7 @@ import org.jupnp.model.meta.StateVariableEventDetails;
 import org.jupnp.model.types.CustomDatatype;
 import org.jupnp.model.types.Datatype;
 import org.jupnp.util.SpecificationViolationReporter;
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -76,10 +77,10 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
         try {
             logger.trace("Populating service from XML descriptor: {}", undescribedService);
 
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
+            DocumentBuilderFactory factory = XmlParserSecurity.newDocumentBuilderFactory();
             DocumentBuilder documentBuilder = factory.newDocumentBuilder();
             documentBuilder.setErrorHandler(this);
+            documentBuilder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
 
             Document d = documentBuilder.parse(new InputSource(
                     // TODO: UPNP VIOLATION: Virgin Media Superhub sends trailing spaces/newlines after last XML
@@ -225,14 +226,16 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
             if (ELEMENT.name.equals(argumentNodeChild)) {
                 actionArgument.name = XMLUtil.getTextContent(argumentNodeChild);
             } else if (ELEMENT.direction.equals(argumentNodeChild)) {
+                // Compared, not converted to upper case: the text can have any length
                 String directionString = XMLUtil.getTextContent(argumentNodeChild);
-                try {
-                    actionArgument.direction = ActionArgument.Direction
-                            .valueOf(directionString.toUpperCase(Locale.ENGLISH));
-                } catch (IllegalArgumentException e) {
-                    // TODO: UPNP VIOLATION: Pelco SpectraIV-IP uses illegal value INOUT
-                    SpecificationViolationReporter.report("Invalid action argument direction, assuming 'IN': {}",
-                            directionString);
+                if (ActionArgument.Direction.OUT.name().equalsIgnoreCase(directionString)) {
+                    actionArgument.direction = ActionArgument.Direction.OUT;
+                } else {
+                    if (!ActionArgument.Direction.IN.name().equalsIgnoreCase(directionString)) {
+                        // TODO: UPNP VIOLATION: Pelco SpectraIV-IP uses illegal value INOUT
+                        SpecificationViolationReporter.report("Invalid action argument direction, assuming 'IN': {}",
+                                directionString);
+                    }
                     actionArgument.direction = ActionArgument.Direction.IN;
                 }
             } else if (ELEMENT.relatedStateVariable.equals(argumentNodeChild)) {
@@ -264,8 +267,7 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
     public void hydrateStateVariable(MutableStateVariable stateVariable, Element stateVariableElement) {
 
         stateVariable.eventDetails = new StateVariableEventDetails(
-                stateVariableElement.getAttribute("sendEvents") != null && stateVariableElement
-                        .getAttribute(ATTRIBUTE.sendEvents.toString()).toUpperCase(Locale.ENGLISH).equals("YES"));
+                "YES".equalsIgnoreCase(stateVariableElement.getAttribute(ATTRIBUTE.sendEvents.toString())));
 
         NodeList stateVariableChildren = stateVariableElement.getChildNodes();
         for (int i = 0; i < stateVariableChildren.getLength(); i++) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -18,18 +18,28 @@ package org.jupnp.transport.impl;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 import org.jupnp.model.Constants;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.XMLUtil;
 import org.jupnp.model.action.ActionArgumentValue;
+import org.jupnp.model.action.ActionArgumentValueException;
 import org.jupnp.model.action.ActionException;
 import org.jupnp.model.action.ActionInvocation;
 import org.jupnp.model.message.control.ActionMessage;
 import org.jupnp.model.message.control.ActionRequestMessage;
 import org.jupnp.model.message.control.ActionResponseMessage;
 import org.jupnp.model.meta.ActionArgument;
+import org.jupnp.model.meta.RemoteService;
+import org.jupnp.model.meta.StateVariable;
+import org.jupnp.model.meta.StateVariableTypeDetails;
 import org.jupnp.model.types.ErrorCode;
 import org.jupnp.model.types.InvalidValueException;
 import org.jupnp.transport.spi.SOAPActionProcessor;
@@ -52,9 +62,28 @@ import org.xml.sax.SAXParseException;
  */
 public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPActionProcessor, ErrorHandler {
 
+    // Preserve overrides of the original protected method without losing indexing in classes that inherit it.
+    private final boolean customNodeLookup;
+
     private final Logger logger = LoggerFactory.getLogger(SOAPActionProcessor.class);
 
     public SOAPActionProcessorImpl() {
+        customNodeLookup = hasCustomNodeLookup(getClass());
+    }
+
+    private static boolean hasCustomNodeLookup(Class<?> processorType) {
+        for (Class<?> type = processorType; type != null
+                && type != SOAPActionProcessorImpl.class; type = type.getSuperclass()) {
+            try {
+                type.getDeclaredMethod("findActionArgumentNode", List.class, ActionArgument.class);
+                return true;
+            } catch (NoSuchMethodException e) {
+                // Not declared by this class, continue with its superclass
+            } catch (SecurityException e) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -339,6 +368,28 @@ public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPA
             throws ActionException {
         actionInvocation.setInput(readArgumentValues(actionRequestElement.getChildNodes(),
                 actionInvocation.getAction().getInputArguments()));
+        validateInputArgumentValues(actionInvocation);
+    }
+
+    /**
+     * Rejects input argument values outside the allowed value list or the allowed value
+     * range of the related state variable with the appropriate {@link ErrorCode}.
+     */
+    protected void validateInputArgumentValues(ActionInvocation actionInvocation) throws ActionException {
+        for (ActionArgumentValue inputValue : actionInvocation.getInput()) {
+            ActionArgument argument = inputValue.getArgument();
+            StateVariable stateVariable = argument.getAction().getService().getRelatedStateVariable(argument);
+            StateVariableTypeDetails typeDetails = stateVariable.getTypeDetails();
+            if (typeDetails.shouldEnforceAllowedValues() && !typeDetails.isAllowedValue(inputValue.getValue())) {
+                String message = "Value of '" + argument.getName() + "' is not allowed for state variable '"
+                        + stateVariable.getName() + "'";
+                int errorCode = argument.getAllowedValueErrorCode();
+                if (errorCode != 0) {
+                    throw new ActionArgumentValueException(errorCode, message);
+                }
+                throw new ActionArgumentValueException(message);
+            }
+        }
     }
 
     /* ##################################################################################################### */
@@ -506,15 +557,34 @@ public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPA
 
         List<Node> nodes = getMatchingNodes(nodeList, args);
 
+        // The default processor can index its lookup. A subclass can customize the protected node lookup,
+        // including the contents and ordering of the list it searches.
+        Map<String, Integer> nodeIndexes = null;
+        if (!customNodeLookup) {
+            nodeIndexes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (int i = 0; i < nodes.size(); i++) {
+                String name = getUnprefixedNodeName(nodes.get(i));
+                if (!nodeIndexes.containsKey(name)) {
+                    nodeIndexes.put(name, i);
+                }
+            }
+        }
+
+        Set<Node> matchedRemoteNodes = Collections.newSetFromMap(new IdentityHashMap<>());
         ActionArgumentValue[] values = new ActionArgumentValue[args.length];
 
         for (int i = 0; i < args.length; i++) {
 
             ActionArgument arg = args[i];
-            Node node = findActionArgumentNode(nodes, arg);
+            Node node = nodeIndexes == null ? findActionArgumentNode(nodes, arg)
+                    : findIndexedActionArgumentNode(nodes, nodeIndexes, arg);
             if (node == null) {
                 throw new ActionException(ErrorCode.ARGUMENT_VALUE_INVALID,
                         "Could not find argument '" + arg.getName() + "' node");
+            }
+            if (arg.getAction().getService() instanceof RemoteService && !matchedRemoteNodes.add(node)) {
+                throw new ActionException(ErrorCode.ARGUMENT_VALUE_INVALID,
+                        "Multiple response arguments match the same XML node");
             }
             logger.trace("Reading action argument: {}", arg.getName());
             String value = XMLUtil.getTextContent(node);
@@ -529,7 +599,7 @@ public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPA
      */
     protected List<Node> getMatchingNodes(NodeList nodeList, ActionArgument[] args) throws ActionException {
 
-        List<String> names = new ArrayList<>();
+        Set<String> names = new HashSet<>();
         for (ActionArgument argument : args) {
             names.add(argument.getName());
             names.addAll(Arrays.asList(argument.getAliases()));
@@ -571,7 +641,7 @@ public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPA
     }
 
     /**
-     * Returns the node with the same unprefixed name as the action argument
+     * Returns the first node with the same unprefixed name as the action argument
      * name/alias or <code>null</code>.
      */
     protected Node findActionArgumentNode(List<Node> nodes, ActionArgument arg) {
@@ -581,6 +651,24 @@ public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPA
             }
         }
         return null;
+    }
+
+    /**
+     * Performs the default node lookup using the index built for this message.
+     *
+     * @param nodes the nodes to search
+     * @param nodeIndexes the index in <code>nodes</code> of the first node of each unprefixed name, with
+     *            case-insensitive keys
+     */
+    private Node findIndexedActionArgumentNode(List<Node> nodes, Map<String, Integer> nodeIndexes, ActionArgument arg) {
+        Integer index = nodeIndexes.get(arg.getName());
+        for (String alias : arg.getAliases()) {
+            Integer aliasIndex = nodeIndexes.get(alias);
+            if (aliasIndex != null && (index == null || aliasIndex < index)) {
+                index = aliasIndex;
+            }
+        }
+        return index != null ? nodes.get(index) : null;
     }
 
     @Override

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -16,12 +16,12 @@
 package org.jupnp.transport.spi;
 
 import java.net.URI;
-import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -42,17 +42,21 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
     private final Logger logger = LoggerFactory.getLogger(StreamClient.class);
 
     private static final int FAILED_REQUESTS_MAX_SIZE = 100;
-    private Map<URI, Long> failedRequests = new ConcurrentHashMap<>();
-    private Map<URI, Long> failedTries = new ConcurrentHashMap<>();
+    private static final int URI_MAX_LENGTH = 8000;
+    // Guarded by failedRequests. Entries are ordered by most recent failure.
+    private final Map<URI, Failure> failedRequests = new LinkedHashMap<>();
 
     @Override
     public StreamResponseMessage sendRequest(StreamRequestMessage requestMessage) throws InterruptedException {
+        if (requestMessage.getUri().toString().length() > URI_MAX_LENGTH) {
+            logger.warn("Ignoring HTTP request because its URI is longer than {} characters", URI_MAX_LENGTH);
+            return null;
+        }
         logger.trace("Preparing HTTP request: {}", requestMessage);
 
-        String[] split = requestMessage.getUri().toString().split(":");
-        String protocol = split[0];
+        String protocol = requestMessage.getUri().getScheme();
 
-        if (protocol.equals("https")) {
+        if ("https".equalsIgnoreCase(protocol)) {
             SpecificationViolationReporter.report("HTTPS invalid.  Ignoring call " + requestMessage.getUri());
             return null;
         }
@@ -60,25 +64,11 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
         // We want to track how long it takes
         long start = System.nanoTime();
 
-        failedTries.putIfAbsent(requestMessage.getUri(), (long) 0);
-
-        final Long previeousFailureTime = failedRequests.get(requestMessage.getUri());
-        final Long numberOfTries = failedTries.get(requestMessage.getUri());
-
-        if (getConfiguration().getRetryAfterSeconds() > 0 && previeousFailureTime != null) {
-            if (start - previeousFailureTime < TimeUnit.SECONDS.toNanos(getConfiguration().getRetryAfterSeconds())
-                    && numberOfTries >= getConfiguration().getRetryIterations()) {
-                logger.debug("Will not attempt request because it failed {} times in the last {} seconds: {}",
-                        numberOfTries, getConfiguration().getRetryAfterSeconds(), requestMessage);
-                return null;
-            } else if (start - previeousFailureTime < TimeUnit.SECONDS
-                    .toNanos(getConfiguration().getRetryAfterSeconds()) && numberOfTries > 0) {
-                logger.debug("Previous attempt failed {} times.  Will retry {}", numberOfTries, requestMessage);
-            } else {
-                logger.debug("Clearing failed attempt after {} tries", numberOfTries);
-                failedRequests.remove(requestMessage.getUri());
-                failedTries.put(requestMessage.getUri(), (long) 0);
-            }
+        Failure failure = getRecentFailure(requestMessage.getUri());
+        if (failure != null && failure.attempts >= getConfiguration().getRetryIterations()) {
+            logger.debug("Will not attempt request because it failed {} times in the last {} seconds: {}",
+                    failure.attempts, getConfiguration().getRetryAfterSeconds(), requestMessage);
+            return null;
         }
 
         REQUEST request = createRequest(requestMessage);
@@ -90,7 +80,18 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
         RequestWrapper requestWrapper = new RequestWrapper(callable);
 
         // Execute the request on a new thread
-        Future<StreamResponseMessage> future = getConfiguration().getRequestExecutorService().submit(requestWrapper);
+        Future<StreamResponseMessage> future;
+        try {
+            future = getConfiguration().getRequestExecutorService().submit(requestWrapper);
+        } catch (RejectedExecutionException e) {
+            logger.debug("HTTP request executor rejected {}", requestMessage);
+            try {
+                abort(request);
+            } finally {
+                onFinally(request);
+            }
+            return null;
+        }
 
         // Wait on the current thread for completion
         try {
@@ -110,6 +111,8 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
 
         } catch (InterruptedException e) {
             logger.trace("Interruption, aborting request: {}", requestMessage);
+            // Cancel queued work and interrupt a running transport before aborting the request.
+            future.cancel(true);
             abort(request);
             throw new InterruptedException("HTTP request interrupted and aborted");
 
@@ -117,9 +120,13 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
 
             logger.info("Timeout of {} seconds while waiting for HTTP request to complete, aborting: {}",
                     getConfiguration().getTimeoutSeconds(), requestMessage);
+            // Cancel queued work and interrupt a running transport before aborting the request.
+            future.cancel(true);
             abort(request);
 
-            handleRequestTimeout(requestMessage, requestWrapper);
+            if (requestWrapper.started) {
+                handleRequestFailure(requestMessage);
+            }
             return null;
 
         } catch (ExecutionException e) {
@@ -137,6 +144,11 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
             }
 
             handleRequestFailure(requestMessage);
+            return null;
+
+        } catch (java.util.concurrent.CancellationException e) {
+            // The request was never executed, e.g. because the overloaded executor discarded it
+            logger.warn("HTTP request was not executed: {}", requestMessage);
             return null;
         } finally {
             onFinally(request);
@@ -169,53 +181,62 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
         // Do nothing
     }
 
+    private Failure getRecentFailure(URI uri) {
+        long retryWindow = TimeUnit.SECONDS.toNanos(getConfiguration().getRetryAfterSeconds());
+        if (retryWindow <= 0) {
+            return null;
+        }
+
+        synchronized (failedRequests) {
+            expireFailures(System.nanoTime(), retryWindow);
+            return failedRequests.get(uri);
+        }
+    }
+
     private void handleRequestFailure(StreamRequestMessage requestMessage) {
-        if (getConfiguration().getRetryAfterSeconds() <= 0) {
+        long retryWindow = TimeUnit.SECONDS.toNanos(getConfiguration().getRetryAfterSeconds());
+        if (retryWindow <= 0) {
             return;
         }
 
-        final long currentTime = System.nanoTime();
-        failedRequests.put(requestMessage.getUri(), currentTime);
-        failedTries.put(requestMessage.getUri(), failedTries.get(requestMessage.getUri()) + 1);
-        if (failedRequests.size() > FAILED_REQUESTS_MAX_SIZE) {
-            cleanOldFailedRequests(currentTime);
-        }
-    }
-
-    private void handleRequestTimeout(StreamRequestMessage requestMessage, RequestWrapper requestWrapper) {
-        if (getConfiguration().getRetryAfterSeconds() <= 0) {
-            return;
-        }
-
-        final long currentTime = System.nanoTime();
-        if (requestWrapper.startTime != null && currentTime - requestWrapper.startTime > TimeUnit.SECONDS
-                .toNanos(getConfiguration().getTimeoutSeconds())) {
-            failedRequests.put(requestMessage.getUri(), currentTime);
-        }
-
-        failedTries.put(requestMessage.getUri(), failedTries.get(requestMessage.getUri()) + 1);
-        cleanOldFailedRequests(currentTime);
-    }
-
-    private void cleanOldFailedRequests(long currentTime) {
-        if (failedRequests.size() <= FAILED_REQUESTS_MAX_SIZE) {
-            return;
-        }
-
-        Iterator<Map.Entry<URI, Long>> it = failedRequests.entrySet().iterator();
-        while (it.hasNext()) {
-            long elapsedTime = currentTime - it.next().getValue();
-            if (elapsedTime > TimeUnit.SECONDS.toNanos(getConfiguration().getRetryAfterSeconds())) {
-                it.remove();
+        synchronized (failedRequests) {
+            long now = System.nanoTime();
+            expireFailures(now, retryWindow);
+            URI uri = requestMessage.getUri();
+            Failure previous = failedRequests.remove(uri);
+            long attempts = previous == null ? 1 : previous.attempts + 1;
+            failedRequests.put(uri, new Failure(now, attempts));
+            if (failedRequests.size() > FAILED_REQUESTS_MAX_SIZE) {
+                failedRequests.remove(failedRequests.keySet().iterator().next());
             }
         }
     }
 
-    // Wrap the Callables to track if execution started or if it timed out while waiting in the executor queue
-    private static class RequestWrapper implements Callable<StreamResponseMessage> {
+    private void expireFailures(long now, long retryWindow) {
+        var iterator = failedRequests.values().iterator();
+        while (iterator.hasNext()) {
+            if (now - iterator.next().time < retryWindow) {
+                break;
+            }
+            iterator.remove();
+        }
+    }
 
-        Callable<StreamResponseMessage> task;
-        Long startTime = null;
+    private static final class Failure {
+        private final long time;
+        private final long attempts;
+
+        private Failure(long time, long attempts) {
+            this.time = time;
+            this.attempts = attempts;
+        }
+    }
+
+    // Wrap the Callables to track if execution started or if it timed out while waiting in the executor queue
+    private static final class RequestWrapper implements Callable<StreamResponseMessage> {
+
+        private final Callable<StreamResponseMessage> task;
+        private volatile boolean started;
 
         public RequestWrapper(Callable<StreamResponseMessage> task) {
             this.task = task;
@@ -223,7 +244,7 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
 
         @Override
         public StreamResponseMessage call() throws Exception {
-            startTime = System.nanoTime();
+            started = true;
             return task.call();
         }
     }

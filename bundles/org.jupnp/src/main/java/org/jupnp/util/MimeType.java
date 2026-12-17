@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -139,7 +139,7 @@ public class MimeType {
             end++;
         }
 
-        StringBuilder buffer = new StringBuilder(params.length() - end);
+        StringBuilder buffer = new StringBuilder();
         int i = end;
         for (; i < params.length(); i++) {
             char c = params.charAt(i);
@@ -185,18 +185,13 @@ public class MimeType {
     }
 
     protected static int getEnd(String params, int start) {
-        int equals = params.indexOf('=', start);
-        int semicolon = params.indexOf(';', start);
-        if (equals == -1 && semicolon == -1) {
-            return params.length();
+        for (int i = start; i < params.length(); i++) {
+            char c = params.charAt(i);
+            if (c == '=' || c == ';') {
+                return i;
+            }
         }
-        if (equals == -1) {
-            return semicolon;
-        }
-        if (semicolon == -1) {
-            return equals;
-        }
-        return Math.min(equals, semicolon);
+        return params.length();
     }
 
     @Override

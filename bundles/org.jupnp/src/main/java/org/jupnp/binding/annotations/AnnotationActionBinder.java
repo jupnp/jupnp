@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -133,7 +133,8 @@ public class AnnotationActionBinder {
                     validateType(stateVariable, getMethod().getParameterTypes()[i]);
 
                     ActionArgument inputArgument = new ActionArgument(argumentName, inputArgumentAnnotation.aliases(),
-                            stateVariable.getName(), ActionArgument.Direction.IN);
+                            stateVariable.getName(), ActionArgument.Direction.IN, false,
+                            inputArgumentAnnotation.allowedValueErrorCode());
 
                     list.add(inputArgument);
                 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -35,14 +35,16 @@ public class DeviceType {
 
     public static final String UNKNOWN = "UNKNOWN";
 
-    public static final Pattern PATTERN = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):device:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+    // DOTALL: the trailing ".*" must also consume line terminators, otherwise matches() fails after the version
+    // number and backtracks over all of its digits (quadratic for a long run of digits)
+    public static final Pattern PATTERN = Pattern.compile(
+            "urn:(" + Constants.REGEX_NAMESPACE + "):device:(" + Constants.REGEX_TYPE + "):([0-9]+).*", Pattern.DOTALL);
 
     public static final Pattern PATTERN_VIOLATION_1 = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):device::([0-9]+).*");
+            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):device::([0-9]+).*", Pattern.DOTALL);
 
     public static final Pattern PATTERN_VIOLATION_2 = Pattern
-            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):device:(.+?):([0-9]+).*");
+            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):device:(.+?):([0-9]+).*", Pattern.DOTALL);
 
     public static final Pattern PATTERN_VIOLATION_FIX = Pattern.compile("[^a-zA-Z_0-9\\-]");
 

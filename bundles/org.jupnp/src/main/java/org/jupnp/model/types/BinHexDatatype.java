@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -35,11 +35,16 @@ public class BinHexDatatype extends AbstractDatatype<byte[]> {
         if (s.isEmpty()) {
             return null;
         }
+        byte[] decoded;
         try {
-            return HexBin.stringToBytes(s);
-        } catch (Exception e) {
-            throw new InvalidValueException(e.getMessage(), e);
+            decoded = HexBin.stringToBytes(s);
+        } catch (RuntimeException e) {
+            throw new InvalidValueException("Invalid hexadecimal value", e);
         }
+        if (decoded == null) {
+            throw new InvalidValueException("Invalid hexadecimal value");
+        }
+        return decoded;
     }
 
     @Override

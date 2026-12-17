@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -44,12 +44,22 @@ public class RegistryMaintainer implements Runnable {
 
     @Override
     public void run() {
-        stopped = false;
+        // Never reset the stopped status here: stop() may be called while this is still queued in the executor
         logger.trace("Running registry maintenance loop every milliseconds: {}", sleepIntervalMillis);
         while (!stopped) {
 
             try {
                 registry.maintain();
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // Keep maintaining the registry after a transient failure or memory pressure.
+                try {
+                    logger.warn("Registry maintenance failed, trying again in {} milliseconds", sleepIntervalMillis, e);
+                } catch (OutOfMemoryError ignored) {
+                    // Logging allocates, too
+                }
+            }
+
+            try {
                 Thread.sleep(sleepIntervalMillis);
             } catch (InterruptedException e) {
                 stopped = true;

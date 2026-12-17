@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -49,5 +49,22 @@ class IconTest {
                 new DeviceDetails("Foo"),
                 new Icon[] { new Icon("image/png", 123, 123, 8, URI.create("urn:not_a_URL")), }, new RemoteService[0]);
         assertEquals(0, rd.findIcons().length);
+    }
+
+    /**
+     * Also for the schemes the JVM has a handler for: only HTTP URLs and relative URIs must reach
+     * <code>java.net.URL</code>.
+     */
+    @Test
+    void iconsWithOtherURLSchemes() throws Exception {
+        RemoteDevice rd = new RemoteDevice(SampleData.createRemoteDeviceIdentity(), new UDADeviceType("Foo", 1),
+                new DeviceDetails("Foo"),
+                new Icon[] { new Icon("image/png", 123, 123, 8, URI.create("file:///foo.png")),
+                        new Icon("image/png", 123, 123, 8, URI.create("jar:file:/foo.jar!/foo.png")),
+                        new Icon("image/png", 123, 123, 8, URI.create("ftp://10.0.0.1/foo.png")),
+                        new Icon("image/png", 123, 123, 8, URI.create("http://10.0.0.1/foo.png")) },
+                new RemoteService[0]);
+        assertEquals(1, rd.findIcons().length);
+        assertEquals(URI.create("http://10.0.0.1/foo.png"), rd.findIcons()[0].getUri());
     }
 }

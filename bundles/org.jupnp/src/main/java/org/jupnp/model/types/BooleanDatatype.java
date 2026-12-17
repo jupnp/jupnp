@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -14,8 +14,6 @@
  * SPDX-License-Identifier: CDDL-1.0
  */
 package org.jupnp.model.types;
-
-import java.util.Locale;
 
 /**
  * @author Christian Bauer
@@ -35,11 +33,9 @@ public class BooleanDatatype extends AbstractDatatype<Boolean> {
         if (s.isEmpty()) {
             return null;
         }
-        if (s.equals("1") || s.toUpperCase(Locale.ENGLISH).equals("YES")
-                || s.toUpperCase(Locale.ENGLISH).equals("TRUE")) {
+        if (s.equals("1") || s.equalsIgnoreCase("YES") || s.equalsIgnoreCase("TRUE")) {
             return true;
-        } else if (s.equals("0") || s.toUpperCase(Locale.ENGLISH).equals("NO")
-                || s.toUpperCase(Locale.ENGLISH).equals("FALSE")) {
+        } else if (s.equals("0") || s.equalsIgnoreCase("NO") || s.equalsIgnoreCase("FALSE")) {
             return false;
         } else {
             throw new InvalidValueException("Invalid boolean value string: " + s);

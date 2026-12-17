@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -160,7 +160,13 @@ public abstract class UpnpHeader<T> {
                 logger.trace("Invalid header value for tested type: {} - {}", headerClass.getSimpleName(),
                         e.getMessage());
                 upnpHeader = null;
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
+                // The value comes from the sender of the message: a parser that fails with another exception has
+                // not accepted the value either, so don't log it as an error and don't return the unfinished header
+                logger.trace("Unparsable header value for tested type: {} - {}", headerClass.getSimpleName(),
+                        e.toString());
+                upnpHeader = null;
+            } catch (ReflectiveOperationException e) {
                 logger.error("Error instantiating header of type '{}' with value: {}", type, headerValue, e);
             }
 

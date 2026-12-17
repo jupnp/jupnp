@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -69,8 +69,12 @@ public class ReceivingSearchResponse extends ReceivingAsync<IncomingSearchRespon
         logger.trace("Received device search response: {}", rdIdentity);
 
         if (getUpnpService().getRegistry().update(rdIdentity)) {
-            logger.trace("Remote device was already known: {}", udn);
-            return;
+            RemoteDevice registeredDevice = getUpnpService().getRegistry().getRemoteDevice(udn, false);
+            if (registeredDevice == null || !RetrieveRemoteDescriptors.isDescriptorRetryDue(registeredDevice)) {
+                logger.trace("Remote device was already known: {}", udn);
+                return;
+            }
+            logger.trace("Remote device was already known but its services have not been described: {}", udn);
         }
 
         RemoteDevice rd;
