@@ -63,6 +63,15 @@ class DOMParserTest {
     }
 
     @Test
+    void escapesText() {
+        assertEquals("&#60;a b=&#34;c&#34;&#62; &#38;\n  d", DOMParser.escape("<a b=\"c\"> &\n  d"));
+        assertEquals("a<br/>  b", DOMParser.escape("a\n  b", true, false));
+        assertEquals("a\n&#160;&#160;b  c\nd", DOMParser.escape("a\n  b  c\nd", false, true));
+        assertEquals("a<br/>&#160;&#160;$1\\<br/>c", DOMParser.escape("a\n  $1\\\nc", true, true));
+        assertEquals("  a", DOMParser.escape("  a", true, true));
+    }
+
+    @Test
     void printsOrdinaryXml() throws Exception {
         assertEquals("<root>text</root>", new TestParser().print("<root>text</root>", 0, false));
     }
