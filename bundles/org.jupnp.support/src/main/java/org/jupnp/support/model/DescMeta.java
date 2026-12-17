@@ -42,20 +42,19 @@ import org.w3c.dom.Element;
 public class DescMeta<M> {
 
     /**
-     * Pooled XML processor for efficient DocumentBuilder reuse.
+     * Shares the XML factory between all instances, because looking it up is expensive. It is created when a metadata
+     * document is created for the first time.
      */
-    private static final DocumentBuilderPool XML_PROCESSOR = new DocumentBuilderPool();
+    private static final class XMLGenerator extends PooledXmlProcessor {
 
-    /**
-     * Provides pooled DocumentBuilder instances.
-     */
-    private static class DocumentBuilderPool extends PooledXmlProcessor {
-        public Document createNewDocument() {
-            try {
-                return newDocument();
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to create document", e);
-            }
+        static final XMLGenerator INSTANCE = new XMLGenerator();
+
+        private XMLGenerator() {
+            super(0);
+        }
+
+        Document createDocument() throws Exception {
+            return newDocument();
         }
     }
 
@@ -112,9 +111,13 @@ public class DescMeta<M> {
      * @return A new DOM Document with the desc-wrapper root element
      */
     public Document createMetadataDocument() {
-        Document d = XML_PROCESSOR.createNewDocument();
-        Element rootElement = d.createElementNS(DIDLContent.DESC_WRAPPER_NAMESPACE_URI, "desc-wrapper");
-        d.appendChild(rootElement);
-        return d;
+        try {
+            Document d = XMLGenerator.INSTANCE.createDocument();
+            Element rootElement = d.createElementNS(DIDLContent.DESC_WRAPPER_NAMESPACE_URI, "desc-wrapper");
+            d.appendChild(rootElement);
+            return d;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 }

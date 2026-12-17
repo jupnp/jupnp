@@ -24,6 +24,7 @@ import java.net.URI;
 
 import javax.xml.transform.OutputKeys;
 import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
@@ -96,45 +97,29 @@ public class DIDLParser extends SAXParser {
 
     public static final String UNKNOWN_TITLE = "Unknown Title";
 
-    private static final TransformerFactory TRANSFORMER_FACTORY = TransformerFactory.newInstance();
-
-    private static final ThreadLocal<Transformer> TRANSFORMER_WITH_PROLOG = ThreadLocal.withInitial(() -> {
-        try {
-            synchronized (TRANSFORMER_FACTORY) {
-                return TRANSFORMER_FACTORY.newTransformer();
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to create transformer", e);
-        }
-    });
-
-    private static final ThreadLocal<Transformer> TRANSFORMER_WITHOUT_PROLOG = ThreadLocal.withInitial(() -> {
-        try {
-            Transformer transformer;
-            synchronized (TRANSFORMER_FACTORY) {
-                transformer = TRANSFORMER_FACTORY.newTransformer();
-            }
-            transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
-            return transformer;
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to create transformer", e);
-        }
-    });
-
     /**
-     * Pooled XML processor for efficient DocumentBuilder reuse.
+     * Shares the XML factories between all parsers, because looking them up is expensive. They are created when content
+     * is generated for the first time.
      */
-    private static final DocumentBuilderPool XML_PROCESSOR = new DocumentBuilderPool();
+    private static final class XMLGenerator extends PooledXmlProcessor {
 
-    /**
-     * Provide pooled DocumentBuilder instances.
-     */
-    private static class DocumentBuilderPool extends PooledXmlProcessor {
-        public Document createNewDocument() {
-            try {
-                return newDocument();
-            } catch (Exception e) {
-                throw new RuntimeException("Failed to create document", e);
+        static final XMLGenerator INSTANCE = new XMLGenerator();
+
+        private final TransformerFactory transformerFactory = TransformerFactory.newInstance();
+
+        private XMLGenerator() {
+            super(0);
+        }
+
+        Document createDocument() throws Exception {
+            return newDocument();
+        }
+
+        // Transformers are not reused, because they keep a reference to their last output
+        Transformer createTransformer() throws TransformerConfigurationException {
+            // The factory is not guaranteed to be thread-safe
+            synchronized (transformerFactory) {
+                return transformerFactory.newTransformer();
             }
         }
     }
@@ -390,23 +375,28 @@ public class DIDLParser extends SAXParser {
         return documentToString(buildDOM(content, nestedItems), true);
     }
 
-    // TODO: Yes, this only runs on Android 2.2
-
     protected String documentToString(Document document, boolean omitProlog) throws Exception {
-        // TODO: UPNP VIOLATION: Terratec Noxon Webradio fails when DIDL content has a prolog
-        // No XML prolog! This is allowed because it is UTF-8 encoded and required
-        // because broken devices will stumble on SOAP messages that contain (even
-        // encoded) XML prologs within a message body.
+        Transformer transformer = XMLGenerator.INSTANCE.createTransformer();
 
-        Transformer transformer = omitProlog ? TRANSFORMER_WITHOUT_PROLOG.get() : TRANSFORMER_WITH_PROLOG.get();
+        if (omitProlog) {
+            // TODO: UPNP VIOLATION: Terratec Noxon Webradio fails when DIDL content has a prolog
+            // No XML prolog! This is allowed because it is UTF-8 encoded and required
+            // because broken devices will stumble on SOAP messages that contain (even
+            // encoded) XML prologs within a message body.
+            transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
+        }
+
         StringWriter out = new StringWriter();
         transformer.transform(new DOMSource(document), new StreamResult(out));
         return out.toString();
     }
 
     protected Document buildDOM(DIDLContent content, boolean nestedItems) throws Exception {
-        Document d = XML_PROCESSOR.createNewDocument();
+
+        Document d = XMLGenerator.INSTANCE.createDocument();
+
         generateRoot(content, d, nestedItems);
+
         return d;
     }
 
