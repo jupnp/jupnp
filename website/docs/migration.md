@@ -18,7 +18,7 @@ This page describes what changed since jUPnP 3.0.6 and what you have to do to up
 | Your application                                                        | What to do                                                                          |
 |-------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
 | Uses jUPnP as a plain Java library                                      | [Replace the Jetty dependencies with a transport](#replace-the-jetty-dependencies) |
-| Imports the jUPnP BOM                                                   | [Declare the artifacts you use](#update-the-bom)                                    |
+| Uses the jUPnP BOM                                                      | [Declare the artifacts you use](#update-the-bom)                                    |
 | Runs on Android                                                         | [Remove the Jetty dependencies](#android)                                           |
 | Runs in an OSGi framework                                               | [Install a transport bundle](#osgi)                                                 |
 | Uses classes of `org.jupnp.transport`                                   | [Update the imports](#moved-classes)                                                |
@@ -139,8 +139,8 @@ See [Configuring network transports](advanced.md#configuring-network-transports)
 
 ### Update the BOM
 
-The BOM `org.jupnp.bom:org.jupnp.bom` now only manages versions.
-In jUPnP 3.x it also added the jUPnP artifacts as dependencies when it was used as a dependency.
+The BOM `org.jupnp.bom:org.jupnp.bom` now manages the versions of the jUPnP artifacts.
+In jUPnP 3.x it did not manage versions, but added the jUPnP artifacts as dependencies when it was used as a dependency.
 
 Import the BOM and declare the artifacts your application uses:
 
@@ -264,8 +264,11 @@ Classes in other packages were not moved.
 In addition:
 
 - The methods of `org.jupnp.http.RequestInfo` with an `HttpServletRequest` parameter moved to `org.jupnp.transport.javax.servlet.ServletRequestInfo`.
-- `HttpServiceServletContainerAdapter.getInstance(...)` was replaced with a public constructor.
+- `HttpServiceServletContainerAdapter.getInstance(...)` was removed, the adapter is created by the `HttpServiceSharedStreamServerProvider` component.
 - The `jakarta.servlet` versions of the servlet classes are in `org.jupnp.transport.jakarta.servlet`.
+- `org.jupnp.transport.impl.StreamClientConfigurationImpl` is a new class that does not depend on the transport.
+  Use it with `TransportConfiguration.createStreamClient(...)`, which applies its timeouts and retry settings, or with the `Jetty12StreamClientImpl`.
+  You only need the `Jetty9StreamClientConfigurationImpl` if you create a `Jetty9StreamClientImpl` yourself.
 
 ## Custom configurations and subclasses
 
@@ -306,11 +309,13 @@ If you implement the interface without extending `DefaultUpnpServiceConfiguratio
 
 | Class                            | Change                                                                                                                                                  |
 |----------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ReceivingSearch`                | `waitBeforeExecution()` was removed, override `scheduleReply(Runnable, int)` instead                                                                    |
+| `ReceivingSearch`                | `waitBeforeExecution()` no longer delays search responses, override `scheduleReply(Runnable, int)` instead                                              |
 | `RegistryImpl`                   | The protected field `resourceItems` is a `Map<URI, RegistryItem>` instead of a `Set`                                                                    |
 | `TransportConfigurationProvider` | No longer has a public constructor, use `getDefaultTransportConfiguration()`                                                                            |
 | `OSGiUpnpServiceConfiguration`   | The fields and methods for the `HttpService` were removed, and `activate(BundleContext, Map)` was changed to `activate(Map)`                              |
 | `Channel`                        | The constant `B` was added, check `switch` statements that handle all channels                                                                          |
+
+An existing override of `waitBeforeExecution()` in a subclass of `ReceivingSearch` still compiles and is still called, so its wait is added to the scheduled delay.
 
 ## Changed behavior
 
@@ -390,7 +395,8 @@ These limits are sufficient for normal devices, check them if a device is no lon
 | Duration of an event subscription to a local service                                        | 1 day           |
 | Size of the body of a request received by the HTTP server                                   | 4 MiB           |
 
-These limits can't be configured.
+These limits can't be configured, except for the maximum age of an advertisement.
+The value of `getRemoteDeviceMaxAgeSeconds()` in the `UpnpServiceConfiguration` replaces the age sent by the device and can be longer than 1 day, see [Maximum age of remote devices](advanced.md#maximum-age-of-remote-devices).
 The limits for the number and total size of all devices can be changed in the `UpnpServiceConfiguration`, see [Implementing UpnpServiceConfiguration](#implementing-upnpserviceconfiguration).
 
 ### Connection manager and port mapping
