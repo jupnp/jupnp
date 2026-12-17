@@ -21,6 +21,6 @@ import org.junit.platform.suite.api.SuiteDisplayName;
 
 @Suite
 @SuiteDisplayName("Util")
-@SelectPackages("org.jupnp.util")
+@SelectPackages({ "org.jupnp.http", "org.jupnp.util" })
 public class UtilSuite {
 }
