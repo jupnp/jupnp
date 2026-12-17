@@ -52,20 +52,19 @@ public class Headers implements Map<String, List<String>> {
 
     public Headers(ByteArrayInputStream inputStream) {
         StringBuilder sb = new StringBuilder(256);
-        Headers headers = new Headers();
         String line = readLine(sb, inputStream);
         String lastHeader = null;
         if (!line.isEmpty()) {
             do {
                 char firstChar = line.charAt(0);
                 if (lastHeader != null && (firstChar == ' ' || firstChar == '\t')) {
-                    List<String> current = headers.get(lastHeader);
+                    List<String> current = get(lastHeader);
                     int lastPos = current.size() - 1;
                     String newString = current.get(lastPos) + line.trim();
                     current.set(lastPos, newString);
                 } else {
                     String[] header = splitHeader(line);
-                    headers.add(header[0], header[1]);
+                    add(header[0], header[1]);
                     lastHeader = header[0];
                 }
 
@@ -73,7 +72,6 @@ public class Headers implements Map<String, List<String>> {
                 line = readLine(sb, inputStream);
             } while (!line.isEmpty());
         }
-        putAll(headers);
     }
 
     public Headers(boolean normalizeHeaders) {
@@ -163,7 +161,7 @@ public class Headers implements Map<String, List<String>> {
     }
 
     public void set(String key, String value) {
-        LinkedList<String> l = new LinkedList<>();
+        List<String> l = new LinkedList<>();
         l.add(value);
         put(key, l);
     }
@@ -175,7 +173,7 @@ public class Headers implements Map<String, List<String>> {
             if (key == null) {
                 return null;
             }
-            if (key.isEmpty()) {
+            if (isNormalized(key)) {
                 return key;
             }
             char[] b;
@@ -194,6 +192,17 @@ public class Headers implements Map<String, List<String>> {
             result = new String(b);
         }
         return result;
+    }
+
+    private static boolean isNormalized(String key) {
+        int length = key.length();
+        for (int i = 0; i < length; i++) {
+            char c = key.charAt(i);
+            if (i == 0 ? c >= 'a' && c <= 'z' : c >= 'A' && c <= 'Z') {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static String readLine(ByteArrayInputStream is) {

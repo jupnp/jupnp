@@ -91,6 +91,23 @@ class DatagramParsingTest {
     }
 
     @Test
+    void readUsesOffsetAndLengthOfPacket() throws Exception {
+        String before = "M-SEARCH * HTTP/1.1\r\nST: ssdp:all\r\n\r\n";
+        String message = "NOTIFY * HTTP/1.1\r\nNT: upnp:rootdevice\r\nNTS: ssdp:alive\r\n";
+        byte[] buffer = (before + message + "SERVER: stale/1 UPnP/1.0 data/2\r\n\r\n").getBytes();
+        DatagramPacket packet = new DatagramPacket(buffer, before.length(), message.length(),
+                new InetSocketAddress("123.123.123.123", 1234));
+
+        DatagramProcessor processor = new DefaultUpnpServiceConfiguration().getDatagramProcessor();
+        UpnpMessage<UpnpRequest> msg = processor.read(InetAddress.getByName("127.0.0.1"), packet);
+
+        assertEquals(UpnpRequest.Method.NOTIFY, msg.getOperation().getMethod());
+        assertEquals(2, msg.getHeaders().size());
+        assertEquals("upnp:rootdevice", msg.getHeaders().getFirstHeaderString(UpnpHeader.Type.NT));
+        assertEquals("ssdp:alive", msg.getHeaders().getFirstHeaderString(UpnpHeader.Type.NTS));
+    }
+
+    @Test
     void parseRoundtrip() throws Exception {
         Location location = new Location(new NetworkAddress(InetAddress.getByName("localhost"),
                 NetworkAddressFactoryImpl.DEFAULT_TCP_HTTP_LISTEN_PORT, HexBin.stringToBytes("00:17:AB:E9:65:A0", ":")),
