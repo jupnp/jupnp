@@ -155,17 +155,16 @@ Several important issues have to be considered when you try to cancel action cal
 There is no guarantee that the server will actually stop processing your request.
 When the client closes the connection, the server doesn't get notified.
 The server will complete the action call and only fail when trying to return the response to the client on the closed connection.
-jUPnP's server transports offer a special heartbeat feature for checking client connections, we'll discuss this feature later in this chapter.
-Other UPnP servers will most likely not detect a dropped client connection immediately.
+Most UPnP servers, including jUPnP with its bundled transports, do not detect a dropped client connection while they process an action.
 
-Not all HTTP client transports in jUPnP support interruption of requests:
+The HTTP clients of the bundled transports support interruption of requests:
 
 | **Transport**                                                              | **Supports Interruption?** |
 |----------------------------------------------------------------------------|:--------------------------:|
 | `org.jupnp.transport.jetty9.Jetty9StreamClientImpl` (Jetty 9.4 transport)  |             YES            |
 | `org.jupnp.transport.jetty12.Jetty12StreamClientImpl` (Jetty 12 transport) |             YES            |
 
-Transports which do not support cancellation won't produce an error when you abort an action invocation, they silently ignore the interruption and continue waiting for the server to respond.
+If you use your own `StreamClient` that does not support cancellation, there is no error when you abort an action invocation, the client silently ignores the interruption and continues waiting for the server to respond.
 
 ### Reacting to cancellation on the server
 
@@ -178,9 +177,7 @@ There are two checks you have to perform:
 * If a local control point called your service, and meanwhile cancelled the action call, the thread running your action method will have its interruption flag set.
   When you see this flag you can stop processing, as any result of your action method will be ignored anyway.
 * If a remote control point called your service, it might have dropped the connection while you were processing data to return.
-  Unfortunately, checking if the client's connection is still open requires, on a TCP level, writing data on the socket.
-  This is essentially a heartbeat signal: Every time you check if the client is still there, a byte of (hopefully) insignificant data will be send to the client.
-  If there wasn't any error sending data, the connection is still alive.
+  The `isRequestCancelled()` method of the optional `RemoteClientInfo` asks the server transport if the connection is still open, see [this section](#accessing-remote-client-information).
 
 These checks look as follows in your service method:
 
@@ -207,36 +204,14 @@ public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTar
 ```
 
 You abort processing by throwing an `InterruptedException`, jUPnP will do the rest.
-jUPnP will send a heartbeat to the client whenever you check if the remote request was cancelled with the optional `RemoteClientInfo`, see [this section](#accessing-remote-client-information).
 
-:::danger
+:::note
 
-Not all HTTP clients can deal with jUPnP's heartbeat signal.
-Not even all bundled `StreamClient`'s of jUPnP can handle such a signal.
-You should only use this feature if you are sure that all clients of your service will ignore the meaningless heartbeat signal.
-jUPnP sends a space character (this is configurable) to the HTTP client to check the connection.
-Hence, the HTTP client sees a response such as '[space][space][space]HTTP/1.0', with a space character for each alive check.
-If your HTTP client does not trim those space characters before parsing the response, it will fail processing your otherwise valid response.
+The bundled Jetty 9.4 and Jetty 12 transports do not detect that a remote client closed its connection while your action method is running.
+With these transports, `isRequestCancelled()` usually returns `false`, so also limit the duration of your action in another way, for example with a maximum processing time.
+To detect closed connections, you need a server transport with a `Connection` that checks this in its `isOpen()` method.
 
 :::
-
-The following jUPnP-bundled client transports can deal with a heartbeat signal:
-
-| Transport                                                                  | Accepts Heartbeat? |
-|----------------------------------------------------------------------------|:------------------:|
-| `org.jupnp.transport.jetty9.Jetty9StreamClientImpl` (Jetty 9.4 transport)  |         YES        |
-| `org.jupnp.transport.jetty12.Jetty12StreamClientImpl` (Jetty 12 transport) |         YES        |
-
-Equally important, not all server transports in jUPnP can send heartbeat signals, as low-level socket access is required.
-Some server APIs do not provide this low-level access.
-If you check the connection state with those transports, the connection is always "alive":
-
-| Transport                                                                                                                                  | Sends Heartbeat? |
-|--------------------------------------------------------------------------------------------------------------------------------------------|:----------------:|
-| `org.jupnp.transport.javax.servlet.ServletStreamServerImpl` with `org.jupnp.transport.jetty9.Jetty9ServletContainer` (Jetty 9.4 transport) |        YES       |
-| `org.jupnp.transport.jetty12.Jetty12StreamServerImpl` (Jetty 12 transport)                                                                 |        YES       |
-
-In practice, this heartbeat feature is less useful than it sounds in theory: As you usually don't control which HTTP clients will access your server, sending them "garbage" bytes before responding properly will most likely cause interoperability problems.
 
 ## Switching XML descriptor binders
 
@@ -250,7 +225,7 @@ The following implementations are bundled with jUPnP Core for device descriptor 
 <dl>
     <dt>`org.jupnp.binding.xml.UDA10DeviceDescriptorBinderImpl` (default)</dt>
     <dd>
-        This implementation reads and writes UDA 1.0 descriptor XML with the JAXP-provided DOM API provided by JDK 6.
+        This implementation reads and writes UDA 1.0 descriptor XML with the JAXP-provided DOM API of the JDK.
         You do not need any additional libraries to use this binder.
         Use this binder to validate strict specification compliance of your applications.
     </dd>
@@ -275,7 +250,7 @@ The following implementations are bundled with jUPnP Core for service descriptor
 <dl>
     <dt>`org.jupnp.binding.xml.UDA10ServiceDescriptorBinderImpl` (default)</dt>
     <dd>
-        This implementation reads and writes UDA 1.0 descriptor XML with the JAXP-provided DOM API provided by JDK 6.
+        This implementation reads and writes UDA 1.0 descriptor XML with the JAXP-provided DOM API of the JDK.
         You do not need any additional libraries to use this binder.
         Use this binder to validate strict specification compliance of your applications.
     </dd>
@@ -286,7 +261,17 @@ The following implementations are bundled with jUPnP Core for service descriptor
         In practice, the difference is usually insignificant, even on very slow machines.
         It is the default binder for `AndroidUpnpServiceConfiguration`.
     </dd>
+    <dt>`org.jupnp.binding.xml.RecoveringUDA10ServiceDescriptorBinderImpl`</dt>
+    <dd>
+        This implementation extends `UDA10ServiceDescriptorBinderImpl`, corrects wrong namespaces, and ignores services that are not correctly declared.
+    </dd>
+    <dt>`org.jupnp.binding.xml.RecoveringUDA10ServiceDescriptorBinderSAXImpl`</dt>
+    <dd>
+        This implementation extends `UDA10ServiceDescriptorBinderSAXImpl`, corrects known errors in the descriptors of real devices, and ignores services that are not correctly declared.
+    </dd>
 </dl>
+
+The `OSGiUpnpServiceConfiguration` uses the `RecoveringUDA10DeviceDescriptorBinderImpl` and the `RecoveringUDA10ServiceDescriptorBinderSAXImpl` by default.
 
 You can switch descriptor binders by overriding the `UpnpServiceConfiguration`:
 
@@ -301,7 +286,7 @@ UpnpService upnpService = new UpnpServiceImpl(
     
         @Override
         public ServiceDescriptorBinder getServiceDescriptorBinderUDA10() {
-            return new UDA10ServiceDescriptorBinderSAXImpl();
+            return new RecoveringUDA10ServiceDescriptorBinderSAXImpl();
         }
     }
 );
@@ -313,7 +298,7 @@ The HTTP requests necessary to retrieve dozens of descriptor files usually outwe
 
 Note that binders are only used for device and service descriptors, not for UPnP action and event message processing.
 
-## Switching XML processors
+## Customizing XML processors
 
 All control and event UPnP messages have an XML payload, and the control messages are even wrapped in SOAP envelopes.
 Handling XML for control and eventing is encapsulated in the jUPnP transport layer, with an extensible service provider interface:
@@ -321,90 +306,45 @@ Handling XML for control and eventing is encapsulated in the jUPnP transport lay
 <dl>
     <dt>`org.jupnp.transport.spi.SOAPActionProcessor`</dt>
     <dd>
-        This processor reads and writes UPnP SOAP messages and transform them from/to `ActionInvocation` data.
+        This processor reads and writes UPnP SOAP messages and transforms them from/to `ActionInvocation` data.
         The protocol layer, on top of the transport layer, handles `ActionInvocation` only.
     </dd>
     <dt>`org.jupnp.transport.spi.GENAEventProcessor`</dt>
     <dd>
-        This processor reads and writes UPnP GENA event messages and transform them from/to a `List<StateVariableValue>`.
+        This processor reads and writes UPnP GENA event messages and transforms them from/to a `List<StateVariableValue>`.
     </dd>
 </dl>
 
-For the `SOAPActionProcessor`, the following implementations are bundled with jUPnP Core:
+jUPnP Core contains the implementations `org.jupnp.transport.impl.SOAPActionProcessorImpl` and `org.jupnp.transport.impl.GENAEventProcessorImpl`.
+They read and write XML with the JAXP-provided DOM API, you do not need any additional libraries to use them.
 
-<dl>
-    <dt>`org.jupnp.transport.impl.SOAPActionProcessorImpl` (default)</dt>
-    <dd>
-        This implementation reads and writes XML with the JAXP-provided DOM API provided by JDK 6.
-        You do not need any additional libraries to use this processor.
-        However, its strict compliance with the UPnP specification can cause problems in real-world UPnP applications.
-        This processor will produce errors during reading when XML messages violate the UPnP specification.
-        Use it to test a UPnP stack or application for strict specification compliance.
-    </dd>
-    <dt>`org.jupnp.transport.impl.PullSOAPActionProcessorImpl`</dt>
-    <dd>
-        This processor uses the XML Pull API to read messages, and the JAXP DOM API to write messages.
-        You need an implementation of the XML Pull API on your classpath to use this processor, for example, [XPP3](https://search.maven.org/artifact/xpp3/xpp3) or [kXML 2](https://github.com/kobjects/kxml2).
-        Compared with the default processor, this processor is much more lenient when reading action message XML.
-        It can deal with broken namespacing, missing SOAP envelopes, and other problems.
-        In UPnP applications where interoperability is more important than specification compliance, you should use this parser.
-    </dd>
-    <dt>`org.jupnp.transport.impl.RecoveringSOAPActionProcessorImpl`</dt>
-    <dd>
-        This processor extends the `PullSOAPActionProcessorImpl` and additionally will work around known bugs of UPnP stacks in the wild and try to recover from parsing failures by modifying the XML text in different ways.
-        This is the processor you should use for best interoperability with other (broken) UPnP stacks.
-        Furthermore, it let's you handle a failure when reading an XML message easily by overriding the `handleInvalidMessage()` method, e.g. to create or log an error report.
-        It is the default processor for `AndroidUpnpServiceConfiguration`.
-    </dd>
-</dl>
-
-For the `GENAEventProcessor`, the following implementations are bundled with jUPnP Core:
-
-<dl>
-    <dt>`org.jupnp.transport.impl.GENAEventProcessorImpl` (default)</dt>
-    <dd>
-        This implementation reads and writes XML with the JAXP-provided DOM API provided by JDK 6.
-        You do not need any additional libraries to use this processor.
-        However, its strict compliance with the UPnP specification can cause problems in real-world UPnP applications.
-        This processor will produce errors during reading when XML messages violate the UPnP specification.
-        Use it to test a UPnP stack or application for strict specification compliance.
-    </dd>
-    <dt>`org.jupnp.transport.impl.PullGENAEventProcessorImpl`</dt>
-    <dd>
-        This processor uses the XML Pull API to read messages, and the JAXP DOM API to write messages.
-        You need an implementation of the XML Pull API on your classpath to use this processor, for example, [XPP3](https://search.maven.org/artifact/xpp3/xpp3) or [kXML 2](https://github.com/kobjects/kxml2).
-        Compared with the default processor, this processor is much more lenient when reading action message XML.
-        It can deal with broken namespacing, missing root element, and other problems.
-        In UPnP applications where compatibility is more important than specification compliance, you should use this parser.
-    </dd>
-    <dt>`org.jupnp.transport.impl.RecoveringGENAEventProcessorImpl`</dt>
-    <dd>
-        This processor extends the `PullGENAEventProcessorImpl` and additionally will work around known bugs of UPnP stacks in the wild and try to recover from parsing failures by modifying the XML text in different ways.
-        This is the processor you should use for best interoperability with other (broken) UPnP stacks.
-        Furthermore, it will return partial results, when at least one single state variable value was successfully read from the event XML.
-        It is the default processor for `AndroidUpnpServiceConfiguration`.
-    </dd>
-</dl>
-
-You can switch XML processors by overriding the `UpnpServiceConfiguration`:
+These processors produce an error when a message violates the UPnP specification, which can cause problems with devices and control points that send such messages.
+If your application has to support them, extend the processors and correct the message before it is processed.
+For example, this configuration removes the characters that a device sends before the XML of an action response:
 
 ```java
 UpnpService upnpService = new UpnpServiceImpl(
     new DefaultUpnpServiceConfiguration() {
         @Override
-        public SOAPActionProcessor getSoapActionProcessor() {
-            // Recommended for best interoperability with broken UPnP stacks!
-            return new RecoveringSOAPActionProcessorImpl();
-        }
-
-        @Override
-        public GENAEventProcessor getGenaEventProcessor() {
-            // Recommended for best interoperability with broken UPnP stacks!
-            return new RecoveringGENAEventProcessorImpl();
+        protected SOAPActionProcessor createSOAPActionProcessor() {
+            return new SOAPActionProcessorImpl() {
+                @Override
+                public void readBody(ActionResponseMessage responseMessage, ActionInvocation actionInvocation)
+                        throws UnsupportedDataException {
+                    String body = responseMessage.getBodyString();
+                    int start = body == null ? -1 : body.indexOf('<');
+                    if (start > 0) {
+                        responseMessage.setBody(body.substring(start));
+                    }
+                    super.readBody(responseMessage, actionInvocation);
+                }
+            };
         }
     }
 );
 ```
+
+Override `createGENAEventProcessor()` to do the same for event messages.
 
 ## Solving discovery problems
 
@@ -468,11 +408,11 @@ If you create a `LocalDevice` that you don't want to announce to remote control 
 
 The `DiscoveryOptions` class offers several parameters to influence how jUPnP handles device discovery.
 
-With disabled advertising, jUPnP will then not send *any* NOTIFY messages for a device; you can enable advertisement again with `Registry#setDiscoveryOptions(UDN, null)`, or by providing different options.
-                    
+With disabled advertising, jUPnP will then not send *any* NOTIFY messages for a device and not respond to searches for it; you can enable advertisement again with `Registry#setDiscoveryOptions(UDN, null)`, or by providing different options.
+
 Note that remote control points will still be able to discover your device if they know your device descriptor URL.
 They will also be able to call actions and subscribe to services.
-This is not a switch to make a `LocalDevice` "private", it only disables (multicast) advertising.
+This is not a switch to make a `LocalDevice` "private", it only disables discovery.
 
 A rarely used setting of `DiscoveryOptions` is `byeByeBeforeFirstAlive`:
 If enabled, jUPnP will send a byebye NOTIFY message before sending the first alive NOTIFY message.
@@ -482,12 +422,42 @@ This happens only once, when a `LocalDevice` is added to the `Registry`, and it 
 
 You can force immediate advertisement of all registered `LocalDevice`s with `Registry#advertiseLocalDevices()`.
 Note that no announcements will be made for any device with disabled advertising (see previous section).
+
+## Limiting the number of devices and subscriptions
+
+jUPnP keeps all discovered devices in the `Registry`.
+You can change how many remote devices and event subscriptions it accepts with the `UpnpServiceConfiguration`, for example to use less memory on a small system:
+
+```java
+UpnpService upnpService = new UpnpServiceImpl(
+    new DefaultUpnpServiceConfiguration() {
+        @Override
+        public int getRemoteDeviceMaxCount() {
+            return 100; // Remote root devices, 1000 by default
+        }
+
+        @Override
+        public long getRemoteDescriptorsMaxSize() {
+            return 8 * 1024 * 1024; // Size of the descriptors of all remote devices
+        }
+
+        @Override
+        public int getLocalSubscriptionMaxCount() {
+            return 50; // Event subscriptions on local services, 1000 by default
+        }
+    }
+);
+```
+
+By default, the maximum size of all descriptors is 1/16 of the maximum heap size, but at least 16 MiB and at most 256 MiB.
+When a limit is reached, further devices or subscriptions are not accepted until others expire or are removed.
+
 ## Configuring network transports
 
 jUPnP has to accept and make HTTP requests to implement UPnP discovery, action processing, and GENA eventing.
 This is the job of the `StreamServer` and `StreamClient` implementations, working together with the `Router` as the jUPnP network transport layer.
 
-The transport implementations are no longer part of the jUPnP core library, they are provided by separate transport artifacts.
+The transport implementations are not part of the jUPnP core library, they are provided by separate transport artifacts.
 Exactly one transport artifact should be on your classpath, it is discovered automatically by the `TransportConfigurationProvider`.
 The following transport artifacts are available:
 
@@ -495,7 +465,7 @@ The following transport artifacts are available:
     <dt>`org.jupnp:org.jupnp.transport.jetty9`</dt>
     <dd>
         This implementation is based on the *Jetty 9.4* HTTP client and server (`org.jupnp.transport.jetty9.Jetty9StreamClientImpl`, `org.jupnp.transport.javax.servlet.ServletStreamServerImpl` with `org.jupnp.transport.jetty9.Jetty9ServletContainer`).
-        The server side is based on the standard *Servlet 3.0* API, provided by the separate `org.jupnp:org.jupnp.transport.javax.servlet` artifact (a transitive dependency of this one).
+        The server side is based on the standard *Servlet 3.1* API, provided by the separate `org.jupnp:org.jupnp.transport.javax.servlet` artifact (a transitive dependency of this one).
         It requires a `ServletContainerAdapter` to integrate with the servlet container, the bundled `Jetty9ServletContainer` is such an adapter for a standalone *Jetty 9.4* server.
         For other containers, write your own adapter and provide it to the `ServletStreamServerConfigurationImpl`.
         This implementation runs on Java 11 or newer and works in any environment, including Android.
@@ -524,7 +494,7 @@ public class MyUpnpServiceConfiguration extends DefaultUpnpServiceConfiguration 
     public StreamClient createStreamClient() {
         return new org.jupnp.transport.jetty9.Jetty9StreamClientImpl(
             new org.jupnp.transport.jetty9.Jetty9StreamClientConfigurationImpl(
-                getSyncProtocolExecutorService()
+                getStreamClientExecutorService()
             )
         );
     }
@@ -543,5 +513,32 @@ public class MyUpnpServiceConfiguration extends DefaultUpnpServiceConfiguration 
 ```
 
 The above configuration will use the Jetty client and the Jetty servlet container.
+Always use `getStreamClientExecutorService()` for the client.
+The `getSyncProtocolExecutorService()` has a limited number of threads, which can all be waiting for responses that the client can't process without a free thread.
+
 The `Jetty9ServletContainer.INSTANCE` adapter is managing a standalone singleton server, it is started and stopped when jUPnP starts and stops the UPnP stack.
-If you have run jUPnP with an existing, external servlet container, provide a custom adapter.
+If you have to run jUPnP with an existing, external servlet container, provide a custom adapter.
+For containers that use the `jakarta.servlet` API, there are equivalent classes in the `org.jupnp:org.jupnp.transport.jakarta.servlet` artifact, which requires Java 17.
+
+### Transports in OSGi
+
+In an OSGi framework, the `OSGiUpnpServiceConfiguration` obtains the transport with Declarative Services.
+Install exactly one transport bundle with its dependencies, jUPnP is not started without a transport.
+
+By default the transport opens its own port for the HTTP server.
+Install one of these bundles to use the HTTP server of the OSGi framework instead:
+
+<dl>
+    <dt>`org.jupnp:org.jupnp.transport.javax.httpservice`</dt>
+    <dd>
+        Uses the classic OSGi `HttpService`, which is provided by Pax Web 8, for example.
+        It also needs the `org.jupnp.transport.javax.servlet` bundle.
+    </dd>
+    <dt>`org.jupnp:org.jupnp.transport.jakarta.whiteboard`</dt>
+    <dd>
+        Uses the OSGi Jakarta HTTP Whiteboard, which is provided by Pax Web 11, for example.
+        It also needs the `org.jupnp.transport.jakarta.servlet` bundle, and requires Java 17.
+    </dd>
+</dl>
+
+Install at most one of them.

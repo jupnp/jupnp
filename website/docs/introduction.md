@@ -8,8 +8,8 @@ sidebar_position: 1
 
 jUPnP is a Java UPnP library and has been forked from the no-longer maintained [Cling project](https://github.com/4thline/cling).
 
-You can use jUPnP in your code by adding a dependency on it.
-See the Maven, Gradle etc. dependency examples on [Maven Central](https://maven-badges.herokuapp.com/maven-central/org.jupnp/org.jupnp).
+You can use jUPnP in your code by adding a dependency on it and on one of its HTTP transports.
+See [Getting Started](getting-started.md) for Maven and Gradle examples, and [Maven Central](https://central.sonatype.com/artifact/org.jupnp/org.jupnp) for the dependency syntax of other build tools.
 
 ## Build Instructions
 
@@ -22,6 +22,8 @@ so you do not need to install Maven separately.
 
 What you need before you start:
 - Java Development Kit (JDK) 11 or newer
+
+The modules that require Java 17, such as the Jetty 12 transport, are only built when you use JDK 17 or newer.
 
 You can usually install a JDK using your operating system's package manager, for example:
 - Debian/Ubuntu: `openjdk-21-jdk`
@@ -97,8 +99,3 @@ Maven can resolve the runbundles automatically by executing:
 ```shell
 ./mvnw clean install -DwithResolver
 ```
-
-### Working with Eclipse
-
-When using Eclipse ensure that the JDK is set via the `-vm` option in `eclipse.ini`.
-Otherwise m2e might fail to resolve the system scoped dependency to `tools.jar`.

@@ -2,6 +2,9 @@
 sidebar_position: 6
 ---
 
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # jUPnP on Android
 
 jUPnP Core provides a UPnP stack for Android applications.
@@ -103,12 +106,16 @@ If a WiFi interface is present, jUPnP requires access to the interface.
 jUPnP will automatically detect when network interfaces are switched on and off and handle this situation gracefully: Any client operation will result in a "no response from server" state when no network is available.
 Your client code has to handle such a situation anyway.
 
-jUPnP uses a custom configuration on Android, the `AndroidUpnpServiceConfiguration`, utilizing the Jetty transport and the `Recovering*` XML parsers and processors.
+jUPnP uses a custom configuration on Android, the `AndroidUpnpServiceConfiguration`, utilizing the Jetty 9.4 transport, the `RecoveringUDA10DeviceDescriptorBinderImpl` and the `UDA10ServiceDescriptorBinderSAXImpl`.
 See the Javadoc of the class for more information.
 
-*The Jetty 9.4 transport and Jetty 9 libraries are required to use jUPnP on Android!*
+*The Jetty 9.4 transport is required to use jUPnP on Android, the Jetty 12 transport does not support it!*
 
-For example, these dependencies are usually required in a Maven POM for jUPnP to work on Android:
+For example, these dependencies are usually required for jUPnP to work on Android.
+The Gradle example works in both Kotlin and Groovy build scripts.
+
+<Tabs groupId="build-tool">
+<TabItem value="maven" label="Maven">
 
 ```xml
 <dependency>
@@ -123,7 +130,20 @@ For example, these dependencies are usually required in a Maven POM for jUPnP to
 </dependency>
 ```
 
-`org.jupnp.android` already depends on `org.jupnp` and the Jetty 9.4 transport (`org.jupnp.transport.jetty9`, which in turn pulls in `jetty-server`, `jetty-servlet` and `jetty-client`), so you don't need to add those yourself -- just an SLF4J binding, since libraries never dictate which one you use.
+</TabItem>
+<TabItem value="gradle" label="Gradle">
+
+```kotlin
+dependencies {
+    implementation("org.jupnp:org.jupnp.android:${jupnpVersion}")
+    runtimeOnly("org.slf4j:slf4j-jdk14:${slf4jVersion}")
+}
+```
+
+</TabItem>
+</Tabs>
+
+`org.jupnp.android` already depends on `org.jupnp` and the Jetty 9.4 transport (`org.jupnp.transport.jetty9`, which in turn pulls in `jetty-server`, `jetty-servlet` and `jetty-client`), so you don't need to add those yourself -- just an SLF4J provider, since libraries never dictate which one you use.
 
 The service component starts and stops the UPnP system when the service component is created and destroyed.
 This depends on how you access the service component from within your activities.
@@ -616,7 +636,7 @@ Furthermore, some Android handsets do not support multicast networking (HTC phon
 There are several things going on in the background while the service is running.
 First, there is the registry of the service and its maintenance thread.
 If you are writing a control point, this background registry maintainer is going to renew your outbound GENA subscriptions with remote services periodically.
-It will also expire and remove any discovered remote devices when the drop off the network without saying goodbye.
+It will also expire and remove any discovered remote devices when they drop off the network without saying goodbye.
 If you are providing a local service, your device announcements will be refreshed by the registry maintainer and inbound GENA subscriptions will be removed if they haven't been renewed in time.
 Effectively, the registry maintainer prevents stale state on the UPnP network, so all participants have an up-to-date view of all other participants, and so on.
 
