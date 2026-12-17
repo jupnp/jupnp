@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-The maintainers of jUPnP are usually only working on the main branch on code, i.e. on the next 3.x release.
-As the currently officially supported version is 3.x, security patches will be considered for this.
+The maintainers of jUPnP are usually only working on the main branch on code, i.e. on the next 4.x release.
+As the currently officially supported version is 4.x, security patches will only be considered for this.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 3.x     | :white_check_mark: |
-| < 3.x   | :x:                |
+| 4.x     | :white_check_mark: |
+| < 4.x   | :x:                |
 
 ## Reporting a Vulnerability
 
