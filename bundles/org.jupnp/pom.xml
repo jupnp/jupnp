@@ -45,6 +45,9 @@
           <includes>
             <include>**/*Suite.java</include>
           </includes>
+          <systemPropertyVariables>
+            <jupnp.version>${project.version}</jupnp.version>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
     </plugins>

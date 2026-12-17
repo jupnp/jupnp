@@ -24,7 +24,7 @@ public class UserConstants {
 
     public static final String PRODUCT_TOKEN_NAME = "jUPnP";
 
-    public static final String PRODUCT_TOKEN_VERSION = "3.0";
+    public static final String PRODUCT_TOKEN_VERSION = "4.0";
 
     public static final int DEFAULT_SUBSCRIPTION_DURATION_SECONDS = 1800;
 }
