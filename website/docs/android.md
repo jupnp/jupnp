@@ -128,6 +128,29 @@ For example, these dependencies are usually required in a Maven POM for jUPnP to
 The service component starts and stops the UPnP system when the service component is created and destroyed.
 This depends on how you access the service component from within your activities.
 
+## Shrinking the application with R8
+
+jUPnP uses reflection to create objects and to read annotations and the names of classes.
+The `org.jupnp.android` and `org.jupnp.support` libraries contain the keep rules that R8 needs for this, the Android Gradle plugin applies them automatically.
+They extend the default rules of Android, so use `getDefaultProguardFile('proguard-android-optimize.txt')` in your build.
+
+R8 can't see that some classes of your application are needed when you annotate your own services.
+Add rules for these classes to your application:
+
+- Enums that are only used as `allowedValuesEnum` of a `@UpnpStateVariable`
+- Classes in the `stringConvertibleTypes` of a `@UpnpService`, unless they are the type of a field annotated with `@UpnpStateVariable`
+
+For example:
+
+```text
+-keep,allowobfuscation enum com.example.Color {
+    public static **[] values();
+}
+-keepclassmembers class com.example.Label {
+    public <init>(java.lang.String);
+}
+```
+
 ## Accessing the service from an activity
 
 The lifecycle of service components in Android is well defined.
