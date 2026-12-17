@@ -74,6 +74,22 @@ class HeadersTest {
         assertNull(original.getFirstHeader("X-Foo"));
     }
 
+    /**
+     * Some devices only accept the spelling of the SOAP specification.
+     */
+    @Test
+    void soapActionHasNameOfSoapSpecification() {
+        for (String name : List.of("SOAPACTION", "Soapaction", "soapaction", "SOAPAction")) {
+            Headers headers = new Headers();
+            headers.add(name, "a");
+
+            assertEquals(Set.of("SOAPAction"), headers.keySet());
+            assertEquals("a", headers.getFirstHeader("SOAPACTION"));
+            assertEquals("a", headers.getFirstHeader("Soapaction"));
+            assertTrue(headers.containsKey("soapaction"));
+        }
+    }
+
     @Test
     void splitHeaderCanBeOverridden() {
         Headers headers = new Headers(stream("HOST: foo\r\nST: bar\r\n\r\n")) {
