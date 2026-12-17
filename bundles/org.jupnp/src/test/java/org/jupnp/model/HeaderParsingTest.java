@@ -99,6 +99,13 @@ class HeaderParsingTest {
     }
 
     @Test
+    void parseDeviceUSNHeaderWithTrailingDelimiter() {
+        DeviceUSNHeader header = new DeviceUSNHeader();
+        header.setString("uuid:MY-DEVICE-123::urn:schemas-upnp-org:device:MY-DEVICE-TYPE:1::");
+        assertEquals("uuid:MY-DEVICE-123::urn:schemas-upnp-org:device:MY-DEVICE-TYPE:1", header.getString());
+    }
+
+    @Test
     void parseInvalidDeviceUSNHeader() {
         DeviceUSNHeader header = new DeviceUSNHeader();
         assertThrows(InvalidHeaderException.class,
@@ -350,6 +357,13 @@ class HeaderParsingTest {
                 NamedServiceType.valueOf("uuid:MY-SERVICE-123::urn:schemas-upnp-org:service:MY-SERVICE-TYPE:1"));
         assertEquals("MY-SERVICE-123", header.getValue().getUdn().getIdentifierString());
         assertInstanceOf(UDAServiceType.class, header.getValue().getServiceType());
+    }
+
+    @Test
+    void parseServiceUSNHeaderWithTrailingDelimiter() {
+        ServiceUSNHeader header = new ServiceUSNHeader();
+        header.setString("uuid:MY-SERVICE-123::urn:schemas-upnp-org:service:MY-SERVICE-TYPE:1::");
+        assertEquals("uuid:MY-SERVICE-123::urn:schemas-upnp-org:service:MY-SERVICE-TYPE:1", header.getString());
     }
 
     @Test
