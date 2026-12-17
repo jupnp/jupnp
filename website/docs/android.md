@@ -8,7 +8,7 @@ jUPnP Core provides a UPnP stack for Android applications.
 Typically you'd write control point applications, as most Android systems today are small hand-held devices.
 You can however also write UPnP server applications on Android, all features of jUPnP Core are supported.
 
-Android 8.0 (API level 26) or newer is required for jUPnP 4.x, use jUPnP 3.x to support older Android versions.
+Android 8.0 (API level 26) or newer is required for jUPnP 3.x and 4.x, use jUPnP 2.x to support older Android versions.
 The default desugaring of the Android Gradle plugin is sufficient, jUPnP does not need core library desugaring.
 
 :::note
