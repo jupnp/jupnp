@@ -92,18 +92,35 @@ jobs:
           fi
 
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          printf '::error::The build matrix reported %s. See the Build verification summary for job details.\n' "$BUILD_RESULT"
-          printf 'The build matrix reported **%s**. [Open the CI run](%s).\n' "$BUILD_RESULT" "$run_url" >> "$GITHUB_STEP_SUMMARY"
 
-          if details=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+          # GitHub has a shortage of macOS arm64 runners and cancels jobs that wait too long (about 15 minutes) for one.
+          # See https://github.com/orgs/community/discussions/211885
+          # Tolerate only these jobs: they never ran and report runner_id 0, whereas manually cancelled jobs have no runner_id.
+          # This workaround can be removed once macOS runners are reliably available again.
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
             .jobs
             | sort_by(.name)[]
             | select(.name | startswith("Build ("))
             | select(.conclusion != "success")
+            | (.conclusion == "cancelled" and .runner_id == 0 and any(.labels[]; startswith("macos-"))) as $no_runner
             | [.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled") | .name] as $steps
-            | "- [\(.name)](\(.html_url)) — **\(.conclusion // .status)**"
+            | (if $no_runner then "no-runner" else "failed" end)
+              + " - [\(.name)](\(.html_url)) — **\(if $no_runner then "no runner available" else .conclusion // .status end)**"
               + (if $steps == [] then "" else " (\($steps | join(", ")))" end)
-          ') && [[ -n "$details" ]]; then
+          ') || jobs=''
+          details=$(sed -E 's/^(no-runner|failed) //' <<< "$jobs")
+
+          if [[ -n "$jobs" ]] && ! grep -q '^failed ' <<< "$jobs"; then
+            echo '::warning::The macOS build did not run because no GitHub-hosted runner was available. All other builds passed.'
+            printf 'All builds that ran passed, but no GitHub-hosted runner was available for macOS. [Open the CI run](%s).\n' "$run_url" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n%s\n' "$details" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          printf '::error::The build matrix reported %s. See the Build verification summary for job details.\n' "$BUILD_RESULT"
+          printf 'The build matrix reported **%s**. [Open the CI run](%s).\n' "$BUILD_RESULT" "$run_url" >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -n "$details" ]]; then
             printf '\n%s\n' "$details" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -111,8 +128,11 @@ jobs:
 
   publish-snapshot:
     name: Publish snapshot
-    if: github.ref_type == 'branch' && (github.ref_name == github.event.repository.default_branch || endsWith(github.ref_name, '.x'))
-    needs: build
+    # Without a status function, GitHub also skips this job when a tolerated macOS job was cancelled.
+    if: >-
+      !cancelled() && needs.build-verification.result == 'success' &&
+      github.ref_type == 'branch' && (github.ref_name == github.event.repository.default_branch || endsWith(github.ref_name, '.x'))
+    needs: build-verification
     runs-on: ubuntu-26.04
 
     steps:
