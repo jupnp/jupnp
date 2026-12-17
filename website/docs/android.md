@@ -115,6 +115,16 @@ For example, these dependencies are usually required for jUPnP to work on Androi
 The Gradle example works in both Kotlin and Groovy build scripts.
 
 <Tabs groupId="build-tool">
+<TabItem value="gradle" label="Gradle">
+
+```kotlin
+dependencies {
+    implementation("org.jupnp:org.jupnp.android:${jupnpVersion}")
+    runtimeOnly("org.slf4j:slf4j-jdk14:${slf4jVersion}")
+}
+```
+
+</TabItem>
 <TabItem value="maven" label="Maven">
 
 ```xml
@@ -128,16 +138,6 @@ The Gradle example works in both Kotlin and Groovy build scripts.
     <artifactId>slf4j-jdk14</artifactId>
     <version>${slf4j.version}</version>
 </dependency>
-```
-
-</TabItem>
-<TabItem value="gradle" label="Gradle">
-
-```kotlin
-dependencies {
-    implementation("org.jupnp:org.jupnp.android:${jupnpVersion}")
-    runtimeOnly("org.slf4j:slf4j-jdk14:${slf4jVersion}")
-}
 ```
 
 </TabItem>
@@ -158,46 +158,120 @@ Let's write a simple UPnP browsing activity.
 It shows all devices on your network in a list and it has a menu option which triggers a search action.
 The activity connects to the UPnP service and then listens to any device additions or removals in the `Registry`, so the displayed list of devices is kept up-to-date:
 
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+class BrowserActivity : Activity() {
+
+    private val registryListener = BrowseRegistryListener()
+
+    private lateinit var listAdapter: ArrayAdapter<DeviceDisplay>
+
+    private var upnpService: AndroidUpnpService? = null
+
+    private val serviceConnection = object : ServiceConnection {
+
+        override fun onServiceConnected(className: ComponentName, service: IBinder) {
+            val connectedService = service as AndroidUpnpService
+            upnpService = connectedService
+            val registry = connectedService.registry
+
+            // Clear the list
+            listAdapter.clear()
+
+            // Get ready for future device advertisements
+            registry.addListener(registryListener)
+
+            // Now add all devices to the list we already know about
+            for (device in registry.devices) {
+                registryListener.deviceAdded(registry, device)
+            }
+
+            // Search asynchronously for all devices, they will respond soon
+            connectedService.controlPoint.search()
+        }
+
+        override fun onServiceDisconnected(className: ComponentName) {
+            upnpService = null
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        listAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1)
+        setContentView(ListView(this).apply { adapter = listAdapter })
+
+        // This will start the UPnP service if it wasn't already started
+        applicationContext.bindService(
+            Intent(this, AndroidUpnpServiceImpl::class.java),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+
+        upnpService?.registry?.removeListener(registryListener)
+
+        // This will stop the UPnP service if nobody else is bound to it
+        applicationContext.unbindService(serviceConnection)
+    }
+    // ...
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
 ```java
-public class BrowserActivity extends ListActivity {
+public class BrowserActivity extends Activity {
+
+    private final BrowseRegistryListener registryListener = new BrowseRegistryListener();
 
     private ArrayAdapter<DeviceDisplay> listAdapter;
 
-    private BrowseRegistryListener registryListener = new BrowseRegistryListener();
-
     private AndroidUpnpService upnpService;
 
-    private ServiceConnection serviceConnection = new ServiceConnection() {
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
 
+        @Override
         public void onServiceConnected(ComponentName className, IBinder service) {
             upnpService = (AndroidUpnpService) service;
+            Registry registry = upnpService.getRegistry();
 
             // Clear the list
             listAdapter.clear();
 
             // Get ready for future device advertisements
-            upnpService.getRegistry().addListener(registryListener);
+            registry.addListener(registryListener);
 
             // Now add all devices to the list we already know about
-            for (Device device : upnpService.getRegistry().getDevices()) {
-                registryListener.deviceAdded(device);
+            for (Device device : registry.getDevices()) {
+                registryListener.deviceAdded(registry, device);
             }
 
             // Search asynchronously for all devices, they will respond soon
             upnpService.getControlPoint().search();
         }
 
+        @Override
         public void onServiceDisconnected(ComponentName className) {
             upnpService = null;
         }
     };
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         listAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1);
-        setListAdapter(listAdapter);
+
+        ListView listView = new ListView(this);
+        listView.setAdapter(listAdapter);
+        setContentView(listView);
 
         // This will start the UPnP service if it wasn't already started
         getApplicationContext().bindService(
@@ -210,9 +284,11 @@ public class BrowserActivity extends ListActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+
         if (upnpService != null) {
             upnpService.getRegistry().removeListener(registryListener);
         }
+
         // This will stop the UPnP service if nobody else is bound to it
         getApplicationContext().unbindService(serviceConnection);
     }
@@ -220,7 +296,10 @@ public class BrowserActivity extends ListActivity {
 }
 ```
 
-We utilize the default layout provided by the Android runtime and the `ListActivity` superclass.
+</TabItem>
+</Tabs>
+
+We utilize a plain `ListView` and the default layout for list items provided by the Android runtime.
 Note that this activity can be your applications main activity, or further up in the stack of a task.
 The `listAdapter` is the glue between the device additions and removals on the jUPnP `Registry` and the list of items shown in the user interface.
 
@@ -248,85 +327,95 @@ It is only necessary once, to populate the registry with all known devices when 
 
 This is the `BrowseRegistryListener`, its only job is to update the displayed list items:
 
-```java
-protected class BrowseRegistryListener extends DefaultRegistryListener {
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
 
-    /* Discovery performance optimization for very slow Android devices! */
-    @Override
-    public void remoteDeviceDiscoveryStarted(Registry registry, RemoteDevice device) {
-        deviceAdded(device);
+```kotlin
+private inner class BrowseRegistryListener : DefaultRegistryListener() {
+
+    // Optional: show devices while their services are still being retrieved
+    override fun remoteDeviceDiscoveryStarted(registry: Registry, device: RemoteDevice) {
+        deviceAdded(registry, device)
     }
 
-    @Override
-    public void remoteDeviceDiscoveryFailed(Registry registry, final RemoteDevice device, 
-            final Exception ex) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                Toast.makeText(
-                    BrowserActivity.this,
-                    "Discovery failed of '" + device.getDisplayString() + "': "
-                        + (ex != null ? ex.toString() : "Couldn't retrieve device/service descriptors"),
-                    Toast.LENGTH_LONG
-                ).show();
+    // Optional: remove the devices shown by the previous method when their services can't be retrieved
+    override fun remoteDeviceDiscoveryFailed(registry: Registry, device: RemoteDevice, e: Exception?) {
+        val message = "Discovery failed of '${device.displayString}': $e"
+        runOnUiThread { Toast.makeText(this@BrowserActivity, message, Toast.LENGTH_LONG).show() }
+        deviceRemoved(registry, device)
+    }
+
+    override fun deviceAdded(registry: Registry, device: Device<*, *, *>) {
+        val display = DeviceDisplay(device)
+        runOnUiThread {
+            val position = listAdapter.getPosition(display)
+            if (position >= 0) {
+                // Device already in the list, re-set new value at same position
+                listAdapter.remove(display)
+                listAdapter.insert(display, position)
+            } else {
+                listAdapter.add(display)
             }
-        });
-        deviceRemoved(device);
-    }
-    /* End of optimization, you can remove the whole block if your Android handset is fast (>= 600 Mhz) */
-
-    @Override
-    public void remoteDeviceAdded(Registry registry, RemoteDevice device) {
-        deviceAdded(device);
+        }
     }
 
-    @Override
-    public void remoteDeviceRemoved(Registry registry, RemoteDevice device) {
-        deviceRemoved(device);
-    }
-
-    @Override
-    public void localDeviceAdded(Registry registry, LocalDevice device) {
-        deviceAdded(device);
-    }
-
-    @Override
-    public void localDeviceRemoved(Registry registry, LocalDevice device) {
-        deviceRemoved(device);
-    }
-
-    public void deviceAdded(final Device device) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                DeviceDisplay d = new DeviceDisplay(device);
-                int position = listAdapter.getPosition(d);
-                if (position >= 0) {
-                    // Device already in the list, re-set new value at same position
-                    listAdapter.remove(d);
-                    listAdapter.insert(d, position);
-                } else {
-                    listAdapter.add(d);
-                }
-            }
-        });
-    }
-
-    public void deviceRemoved(final Device device) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                listAdapter.remove(new DeviceDisplay(device));
-            }
-        });
+    override fun deviceRemoved(registry: Registry, device: Device<*, *, *>) {
+        runOnUiThread { listAdapter.remove(DeviceDisplay(device)) }
     }
 }
 ```
 
-For performance reasons, when a new device has been discovered, we don't wait until a fully hydrated (all services retrieved and validated) device metadata model is available.
-We react as quickly as possible and don't wait until the `remoteDeviceAdded()` method will be called.
-We display any device even while discovery is still running.
-You'd usually not care about this on a desktop computer, however, Android handheld devices are slow and UPnP uses several bloated XML descriptors to exchange metadata about devices and services.
-Sometimes it can take several seconds before a device and its services are fully available.
+</TabItem>
+<TabItem value="java" label="Java">
+
+```java
+private class BrowseRegistryListener extends DefaultRegistryListener {
+
+    // Optional: show devices while their services are still being retrieved
+    @Override
+    public void remoteDeviceDiscoveryStarted(Registry registry, RemoteDevice device) {
+        deviceAdded(registry, device);
+    }
+
+    // Optional: remove the devices shown by the previous method when their services can't be retrieved
+    @Override
+    public void remoteDeviceDiscoveryFailed(Registry registry, RemoteDevice device, Exception e) {
+        String message = "Discovery failed of '" + device.getDisplayString() + "': " + e;
+        runOnUiThread(() -> Toast.makeText(BrowserActivity.this, message, Toast.LENGTH_LONG).show());
+        deviceRemoved(registry, device);
+    }
+
+    @Override
+    public void deviceAdded(Registry registry, Device device) {
+        DeviceDisplay display = new DeviceDisplay(device);
+        runOnUiThread(() -> {
+            int position = listAdapter.getPosition(display);
+            if (position >= 0) {
+                // Device already in the list, re-set new value at same position
+                listAdapter.remove(display);
+                listAdapter.insert(display, position);
+            } else {
+                listAdapter.add(display);
+            }
+        });
+    }
+
+    @Override
+    public void deviceRemoved(Registry registry, Device device) {
+        runOnUiThread(() -> listAdapter.remove(new DeviceDisplay(device)));
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+The `deviceAdded()` and `deviceRemoved()` methods of the `DefaultRegistryListener` are called for both remote and local devices.
+
+When a new device has been discovered, we don't wait until a fully hydrated (all services retrieved and validated) device metadata model is available, but display the device while discovery is still running.
+UPnP uses several XML descriptors to exchange metadata about devices and services, so it can take several seconds before a device and its services are fully available.
 The `remoteDeviceDiscoveryStarted()` and `remoteDeviceDiscoveryFailed()` methods are called as soon as possible in the discovery process.
-On modern fast Android handsets, and unless you have to deal with dozens of UPnP devices on a LAN, you don't need this optimization.
+If you only want to display devices that are fully available, remove both methods from the listener.
 
 By the way, devices are equal (`a.equals(b)`) if they have the same UDN, they might not be identical (`a==b`).
 
@@ -335,59 +424,97 @@ You have to update the displayed list data in the thread of the user interface.
 
 The following methods on the activity add a menu with a search action, so a user can refresh the list manually:
 
-```java
-public class BrowserActivity extends ListActivity {
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        menu.add(0, 0, 0, R.string.searchLAN).setIcon(android.R.drawable.ic_menu_search);
-        return true;
+```kotlin
+class BrowserActivity : Activity() {
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(Menu.NONE, Menu.FIRST, Menu.NONE, R.string.searchLAN)
+            .setIcon(android.R.drawable.ic_menu_search)
+        return true
     }
 
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        switch (item.getItemId()) {
-            case 0:
-                if (upnpService == null) {
-                    break;
-                }
-                Toast.makeText(this, R.string.searchingLAN, Toast.LENGTH_SHORT).show();
-                upnpService.getRegistry().removeAllRemoteDevices();
-                upnpService.getControlPoint().search();
-                break;
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId != Menu.FIRST) {
+            return super.onOptionsItemSelected(item)
         }
-        return false;
+        upnpService?.let {
+            Toast.makeText(this, R.string.searchingLAN, Toast.LENGTH_SHORT).show()
+            it.registry.removeAllRemoteDevices()
+            it.controlPoint.search()
+        }
+        return true
     }
     // ...
 }
 ```
 
-Finally, the `DeviceDisplay` class is a very simple JavaBean that only provides a `toString()` method for rendering the list.
-You can display any information about UPnP devices by changing this method:
+</TabItem>
+<TabItem value="java" label="Java">
 
 ```java
-protected class DeviceDisplay {
+public class BrowserActivity extends Activity {
 
-    Device device;
-
-    public DeviceDisplay(Device device) {
-        this.device = device;
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(Menu.NONE, Menu.FIRST, Menu.NONE, R.string.searchLAN)
+                .setIcon(android.R.drawable.ic_menu_search);
+        return true;
     }
 
-    public Device getDevice() {
-        return device;
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() != Menu.FIRST) {
+            return super.onOptionsItemSelected(item);
+        }
+        if (upnpService != null) {
+            Toast.makeText(this, R.string.searchingLAN, Toast.LENGTH_SHORT).show();
+            upnpService.getRegistry().removeAllRemoteDevices();
+            upnpService.getControlPoint().search();
+        }
+        return true;
+    }
+    // ...
+}
+```
+
+</TabItem>
+</Tabs>
+
+Finally, `DeviceDisplay` is a very simple class that only provides a `toString()` method for rendering the list.
+You can display any information about UPnP devices by changing this method:
+
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+private data class DeviceDisplay(val device: Device<*, *, *>) {
+
+    override fun toString(): String {
+        val name = device.details?.friendlyName ?: device.displayString
+        // Display a little star while the services of the device are being retrieved
+        return if (device.isFullyHydrated) name else "$name *"
+    }
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
+```java
+private static class DeviceDisplay {
+
+    private final Device device;
+
+    DeviceDisplay(Device device) {
+        this.device = device;
     }
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) {
-            return true;
-        }
-        if (o == null || getClass() != o.getClass()) {
-            return false;
-        }
-        DeviceDisplay that = (DeviceDisplay) o;
-        return device.equals(that.device);
+        return o instanceof DeviceDisplay && device.equals(((DeviceDisplay) o).device);
     }
 
     @Override
@@ -397,17 +524,21 @@ protected class DeviceDisplay {
 
     @Override
     public String toString() {
-        String name =
-            getDevice().getDetails() != null && getDevice().getDetails().getFriendlyName() != null
-                ? getDevice().getDetails().getFriendlyName()
-                : getDevice().getDisplayString();
-        // Display a little star while the device is being loaded (see performance optimization earlier)
+        DeviceDetails details = device.getDetails();
+        String name = details != null && details.getFriendlyName() != null
+                ? details.getFriendlyName()
+                : device.getDisplayString();
+        // Display a little star while the services of the device are being retrieved
         return device.isFullyHydrated() ? name : name + " *";
     }
 }
 ```
 
-We have to override the equality operations as well, so we can remove and add devices from the list manually with the `DeviceDisplay` instance as a convenient handle.
+</TabItem>
+</Tabs>
+
+Instances for the same device have to be equal, so we can remove and add devices from the list manually with the `DeviceDisplay` instance as a convenient handle.
+A Kotlin data class provides these equality operations, in Java you have to override them.
 
 So far we have implemented a UPnP control point, next we create a UPnP device with services.
 
@@ -415,62 +546,129 @@ So far we have implemented a UPnP control point, next we create a UPnP device wi
 
 The following activity provides a UPnP service, the well known *SwitchPower:1* with a *BinaryLight:1* device:
 
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+class LightActivity : Activity(), PropertyChangeListener {
+
+    private val udn = UDN(UUID.randomUUID()) // TODO: Not stable!
+
+    private var upnpService: AndroidUpnpService? = null
+
+    private val serviceConnection = object : ServiceConnection {
+
+        override fun onServiceConnected(className: ComponentName, service: IBinder) {
+            val connectedService = service as AndroidUpnpService
+            upnpService = connectedService
+
+            // Register the device when this activity binds to the service for the first time
+            if (getSwitchPower() == null) {
+                try {
+                    connectedService.registry.addDevice(createDevice())
+                } catch (e: Exception) {
+                    Log.e("LightActivity", "Creating BinaryLight device failed", e)
+                    Toast.makeText(this@LightActivity, R.string.createDeviceFailed, Toast.LENGTH_SHORT).show()
+                    return
+                }
+            }
+
+            getSwitchPower()?.let {
+                // Obtain the state of the power switch and update the UI
+                setLightbulb(it.getStatus())
+
+                // Start monitoring the power switch
+                it.propertyChangeSupport.addPropertyChangeListener(this@LightActivity)
+            }
+        }
+
+        override fun onServiceDisconnected(className: ComponentName) {
+            upnpService = null
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        setContentView(R.layout.light)
+
+        applicationContext.bindService(
+            Intent(this, AndroidUpnpServiceImpl::class.java),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+
+        // Stop monitoring the power switch
+        getSwitchPower()?.propertyChangeSupport?.removePropertyChangeListener(this)
+
+        applicationContext.unbindService(serviceConnection)
+    }
+
+    private fun getSwitchPower(): SwitchPower? {
+        val device = upnpService?.registry?.getLocalDevice(udn, true)
+        val service = device?.findService(UDAServiceType("SwitchPower", 1))
+        return service?.manager?.implementation as SwitchPower?
+    }
+    // ...
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
 ```java
 public class LightActivity extends Activity implements PropertyChangeListener {
 
+    private final UDN udn = new UDN(UUID.randomUUID()); // TODO: Not stable!
+
     private AndroidUpnpService upnpService;
 
-    private UDN udn = new UDN(UUID.randomUUID()); // TODO: Not stable!
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
 
-    private ServiceConnection serviceConnection = new ServiceConnection() {
-
+        @Override
         public void onServiceConnected(ComponentName className, IBinder service) {
             upnpService = (AndroidUpnpService) service;
 
-            LocalService<SwitchPower> switchPowerService = getSwitchPowerService();
-
             // Register the device when this activity binds to the service for the first time
-            if (switchPowerService == null) {
+            if (getSwitchPower() == null) {
                 try {
-                    LocalDevice binaryLightDevice = createDevice();
-
-                    Toast.makeText(LightActivity.this, R.string.registeringDevice,
-                        Toast.LENGTH_SHORT).show();
-                    upnpService.getRegistry().addDevice(binaryLightDevice);
-
-                    switchPowerService = getSwitchPowerService();
-                } catch (Exception ex) {
-                    log.log(Level.SEVERE, "Creating BinaryLight device failed", ex);
-                    Toast.makeText(LightActivity.this, R.string.createDeviceFailed,
-                        Toast.LENGTH_SHORT).show();
+                    upnpService.getRegistry().addDevice(createDevice());
+                } catch (Exception e) {
+                    Log.e("LightActivity", "Creating BinaryLight device failed", e);
+                    Toast.makeText(LightActivity.this, R.string.createDeviceFailed, Toast.LENGTH_SHORT).show();
                     return;
                 }
             }
 
+            SwitchPower switchPower = getSwitchPower();
+
             // Obtain the state of the power switch and update the UI
-            setLightbulb(switchPowerService.getManager().getImplementation().getStatus());
+            setLightbulb(switchPower.getStatus());
 
             // Start monitoring the power switch
-            switchPowerService.getManager().getImplementation().getPropertyChangeSupport()
-                    .addPropertyChangeListener(LightActivity.this);
-
+            switchPower.getPropertyChangeSupport().addPropertyChangeListener(LightActivity.this);
         }
 
+        @Override
         public void onServiceDisconnected(ComponentName className) {
             upnpService = null;
         }
     };
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         setContentView(R.layout.light);
 
         getApplicationContext().bindService(
-                new Intent(this, AndroidUpnpServiceImpl.class),
-                serviceConnection,
-                Context.BIND_AUTO_CREATE
+            new Intent(this, AndroidUpnpServiceImpl.class),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
         );
     }
 
@@ -479,31 +677,33 @@ public class LightActivity extends Activity implements PropertyChangeListener {
         super.onDestroy();
 
         // Stop monitoring the power switch
-        LocalService<SwitchPower> switchPowerService = getSwitchPowerService();
-        if (switchPowerService != null) {
-            switchPowerService.getManager().getImplementation().getPropertyChangeSupport()
-                    .removePropertyChangeListener(this);
+        SwitchPower switchPower = getSwitchPower();
+        if (switchPower != null) {
+            switchPower.getPropertyChangeSupport().removePropertyChangeListener(this);
         }
 
         getApplicationContext().unbindService(serviceConnection);
     }
 
-    protected LocalService<SwitchPower> getSwitchPowerService() {
+    private SwitchPower getSwitchPower() {
         if (upnpService == null) {
             return null;
         }
 
-        LocalDevice binaryLightDevice;
-        if ((binaryLightDevice = upnpService.getRegistry().getLocalDevice(udn, true)) == null) {
+        LocalDevice device = upnpService.getRegistry().getLocalDevice(udn, true);
+        if (device == null) {
             return null;
         }
 
-        return (LocalService<SwitchPower>) binaryLightDevice.findService(
-            new UDAServiceType("SwitchPower", 1));
+        LocalService<SwitchPower> service = device.findService(new UDAServiceType("SwitchPower", 1));
+        return service.getManager().getImplementation();
     }
     // ...
 }
 ```
+
+</TabItem>
+</Tabs>
 
 When the UPnP service is bound, for the first time, we check if the device has already been created by querying the `Registry`.
 If not, we create the device and add it to the `Registry`.
@@ -522,79 +722,181 @@ The activity is also a JavaBean `PropertyChangeListener`, registered with `Switc
 Note that this is JavaBean eventing, it has nothing to do with UPnP GENA eventing!
 We monitor the state of the service and switch the UI accordingly, turning the light on and off:
 
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+class LightActivity : Activity(), PropertyChangeListener {
+
+    override fun propertyChange(event: PropertyChangeEvent) {
+        // This is regular JavaBean eventing, not UPnP eventing!
+        if (event.propertyName == "status") {
+            setLightbulb(event.newValue as Boolean)
+        }
+    }
+
+    private fun setLightbulb(on: Boolean) {
+        runOnUiThread {
+            val imageView = findViewById<ImageView>(R.id.light_imageview)
+            imageView.setImageResource(if (on) R.drawable.light_on else R.drawable.light_off)
+            imageView.setBackgroundColor(if (on) Color.parseColor("#9EC942") else Color.WHITE)
+        }
+    }
+    // ...
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
 ```java
 public class LightActivity extends Activity implements PropertyChangeListener {
 
+    @Override
     public void propertyChange(PropertyChangeEvent event) {
         // This is regular JavaBean eventing, not UPnP eventing!
         if (event.getPropertyName().equals("status")) {
-            log.info("Turning light: " + event.getNewValue());
             setLightbulb((Boolean) event.getNewValue());
         }
     }
 
-    protected void setLightbulb(final boolean on) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                ImageView imageView = (ImageView) findViewById(R.id.light_imageview);
-                imageView.setImageResource(on ? R.drawable.light_on : R.drawable.light_off);
-                // You can NOT externalize this color into /res/values/colors.xml. Go on, try it!
-                imageView.setBackgroundColor(on ? Color.parseColor("#9EC942") : Color.WHITE);
-            }
+    private void setLightbulb(boolean on) {
+        runOnUiThread(() -> {
+            ImageView imageView = findViewById(R.id.light_imageview);
+            imageView.setImageResource(on ? R.drawable.light_on : R.drawable.light_off);
+            imageView.setBackgroundColor(on ? Color.parseColor("#9EC942") : Color.WHITE);
         });
     }
     // ...
 }
 ```
 
+</TabItem>
+</Tabs>
+
 The `createDevice()` method simply instantiates a new `LocalDevice`:
 
-```java
-public class LightActivity extends Activity implements PropertyChangeListener {
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
 
-    protected LocalDevice createDevice() throws ValidationException, LocalServiceBindingException {
-        DeviceType type = new UDADeviceType("BinaryLight", 1);
+```kotlin
+class LightActivity : Activity(), PropertyChangeListener {
 
-        DeviceDetails details = new DeviceDetails(
-                        "Friendly Binary Light",
-                        new ManufacturerDetails("ACME"),
-                        new ModelDetails("AndroidLight", "A light with on/off switch.", "v1")
-                );
+    private fun createDevice(): LocalDevice {
+        val details = DeviceDetails(
+            "Friendly Binary Light",
+            ManufacturerDetails("ACME"),
+            ModelDetails("AndroidLight", "A light with on/off switch.", "v1")
+        )
 
-        LocalService service = new AnnotationLocalServiceBinder().read(SwitchPower.class);
+        @Suppress("UNCHECKED_CAST")
+        val service = AnnotationLocalServiceBinder().read(SwitchPower::class.java) as LocalService<SwitchPower>
+        service.manager = DefaultServiceManager(service, SwitchPower::class.java)
 
-        service.setManager(new DefaultServiceManager<>(service, SwitchPower.class));
-
-        return new LocalDevice(new DeviceIdentity(udn), type, details, createDefaultDeviceIcon(), service);
+        return LocalDevice(DeviceIdentity(udn), UDADeviceType("BinaryLight", 1), details, service)
     }
     // ...
 }
 ```
 
-For the `SwitchPower` class, again note the dual eventing for JavaBeans and UPnP:
+</TabItem>
+<TabItem value="java" label="Java">
 
 ```java
+public class LightActivity extends Activity implements PropertyChangeListener {
+
+    private LocalDevice createDevice() throws ValidationException {
+        DeviceDetails details = new DeviceDetails(
+            "Friendly Binary Light",
+            new ManufacturerDetails("ACME"),
+            new ModelDetails("AndroidLight", "A light with on/off switch.", "v1")
+        );
+
+        LocalService<SwitchPower> service = new AnnotationLocalServiceBinder().read(SwitchPower.class);
+        service.setManager(new DefaultServiceManager<>(service, SwitchPower.class));
+
+        return new LocalDevice(new DeviceIdentity(udn), new UDADeviceType("BinaryLight", 1), details, service);
+    }
+    // ...
+}
+```
+
+</TabItem>
+</Tabs>
+
+Import the `PropertyChangeSupport`, `PropertyChangeListener` and `PropertyChangeEvent` classes from the `org.jupnp.internal.compat.java.beans` package.
+With the classes of the `java.beans` package, jUPnP does not send any UPnP events.
+
+For the `SwitchPower` class, again note the dual eventing for JavaBeans and UPnP:
+
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+import org.jupnp.binding.annotations.*
+import org.jupnp.internal.compat.java.beans.PropertyChangeSupport
+
+@UpnpService(
+    serviceId = UpnpServiceId("SwitchPower"),
+    serviceType = UpnpServiceType(value = "SwitchPower", version = 1)
+)
+class SwitchPower {
+
+    val propertyChangeSupport = PropertyChangeSupport(this)
+
+    @UpnpStateVariable(defaultValue = "0", sendEvents = false)
+    private var target = false
+
+    @UpnpStateVariable(defaultValue = "0")
+    private var status = false
+
+    @UpnpAction
+    fun setTarget(@UpnpInputArgument(name = "NewTargetValue") newTargetValue: Boolean) {
+        val targetOldValue = target
+        target = newTargetValue
+        val statusOldValue = status
+        status = newTargetValue
+
+        // These have no effect on the UPnP monitoring but it's JavaBean compliant
+        propertyChangeSupport.firePropertyChange("target", targetOldValue, target)
+        propertyChangeSupport.firePropertyChange("status", statusOldValue, status)
+
+        // This will send a UPnP event, it's the name of a state variable that sends events
+        propertyChangeSupport.firePropertyChange("Status", statusOldValue, status)
+    }
+
+    @UpnpAction(out = [UpnpOutputArgument(name = "RetTargetValue")])
+    fun getTarget(): Boolean = target
+
+    @UpnpAction(out = [UpnpOutputArgument(name = "ResultStatus")])
+    fun getStatus(): Boolean = status
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
+```java
+import org.jupnp.binding.annotations.*;
+import org.jupnp.internal.compat.java.beans.PropertyChangeSupport;
+
 @UpnpService(
     serviceId = @UpnpServiceId("SwitchPower"),
     serviceType = @UpnpServiceType(value = "SwitchPower", version = 1)
 )
 public class SwitchPower {
 
-    private final PropertyChangeSupport propertyChangeSupport;
-
-    public SwitchPower() {
-        this.propertyChangeSupport = new PropertyChangeSupport(this);
-    }
-
-    public PropertyChangeSupport getPropertyChangeSupport() {
-        return propertyChangeSupport;
-    }
+    private final PropertyChangeSupport propertyChangeSupport = new PropertyChangeSupport(this);
 
     @UpnpStateVariable(defaultValue = "0", sendEvents = false)
     private boolean target = false;
 
     @UpnpStateVariable(defaultValue = "0")
     private boolean status = false;
+
+    public PropertyChangeSupport getPropertyChangeSupport() {
+        return propertyChangeSupport;
+    }
 
     @UpnpAction
     public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTargetValue) {
@@ -604,11 +906,11 @@ public class SwitchPower {
         status = newTargetValue;
 
         // These have no effect on the UPnP monitoring but it's JavaBean compliant
-        getPropertyChangeSupport().firePropertyChange("target", targetOldValue, target);
-        getPropertyChangeSupport().firePropertyChange("status", statusOldValue, status);
+        propertyChangeSupport.firePropertyChange("target", targetOldValue, target);
+        propertyChangeSupport.firePropertyChange("status", statusOldValue, status);
 
         // This will send a UPnP event, it's the name of a state variable that sends events
-        getPropertyChangeSupport().firePropertyChange("Status", statusOldValue, status);
+        propertyChangeSupport.firePropertyChange("Status", statusOldValue, status);
     }
 
     @UpnpAction(out = @UpnpOutputArgument(name = "RetTargetValue"))
@@ -622,6 +924,9 @@ public class SwitchPower {
     }
 }
 ```
+
+</TabItem>
+</Tabs>
 
 ## Optimizing service behavior
 
@@ -645,6 +950,22 @@ The default Android configuration however has a default sleep interval of three 
 You can further tune this setting by overriding the `getRegistryMaintenanceIntervalMillis()` in the `UpnpServiceConfiguration`.
 On Android, you have to subclass the service implementation to provide a new configuration:
 
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+class BrowserUpnpService : AndroidUpnpServiceImpl() {
+
+    override fun createConfiguration(): UpnpServiceConfiguration =
+        object : AndroidUpnpServiceConfiguration() {
+            override fun getRegistryMaintenanceIntervalMillis() = 7000
+        }
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
 ```java
 public class BrowserUpnpService extends AndroidUpnpServiceImpl {
     @Override
@@ -658,6 +979,9 @@ public class BrowserUpnpService extends AndroidUpnpServiceImpl {
     }
 }
 ```
+
+</TabItem>
+</Tabs>
 
 Don't forget to now configure `BrowserUpnpService` in your `AndroidManifest.xml` instead of the original implementation.
 You also have to use this class when binding to the service in your activities instead of `AndroidUpnpServiceImpl`.
@@ -687,6 +1011,23 @@ Discovery messages are selected and potentially dropped by jUPnP as soon as the 
 
 To configure which services are supported by your control point application, override the configuration and provide an array of `ServiceType` instances:
 
+<Tabs groupId="language">
+<TabItem value="kotlin" label="Kotlin">
+
+```kotlin
+class BrowserUpnpService : AndroidUpnpServiceImpl() {
+
+    override fun createConfiguration(): UpnpServiceConfiguration =
+        object : AndroidUpnpServiceConfiguration() {
+            override fun getExclusiveServiceTypes(): Array<ServiceType> =
+                arrayOf(UDAServiceType("SwitchPower"))
+        }
+}
+```
+
+</TabItem>
+<TabItem value="java" label="Java">
+
 ```java
 public class BrowserUpnpService extends AndroidUpnpServiceImpl {
     @Override
@@ -702,6 +1043,9 @@ public class BrowserUpnpService extends AndroidUpnpServiceImpl {
     }
 }
 ```
+
+</TabItem>
+</Tabs>
 
 This configuration will ignore any advertisement from any device that doesn't also advertise a *schemas-upnp-org:SwitchPower:1* service.
 This is what our control point can handle, so we don't need anything else.
