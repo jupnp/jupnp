@@ -44,13 +44,13 @@ public class ServiceType {
             "urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(" + Constants.REGEX_TYPE + "):([0-9]+).*",
             Pattern.DOTALL);
 
-    public static final Pattern PATTERN_VIOLATION_1 = Pattern
+    private static final Pattern PATTERN_VIOLATION_1 = Pattern
             .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(.+?):([0-9]+).*", Pattern.DOTALL);
 
-    public static final Pattern PATTERN_VIOLATION_2 = Pattern
+    private static final Pattern PATTERN_VIOLATION_2 = Pattern
             .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:(.+?):([0-9]+).*", Pattern.DOTALL);
 
-    public static final Pattern PATTERN_VIOLATION_FIX = Pattern.compile("[^a-zA-Z_0-9\\-]");
+    private static final Pattern PATTERN_VIOLATION_FIX = Pattern.compile("[^a-zA-Z_0-9\\-]");
 
     private static final Pattern PATTERN_WHITESPACE = Pattern.compile("\\s");
     private static final Pattern PATTERN_NAMESPACE = Pattern.compile(Constants.REGEX_NAMESPACE);

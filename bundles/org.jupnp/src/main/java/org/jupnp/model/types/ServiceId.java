@@ -38,7 +38,8 @@ public class ServiceId {
     public static final Pattern BROKEN_PATTERN = Pattern
             .compile("urn:(" + Constants.REGEX_NAMESPACE + "):service:(" + Constants.REGEX_ID + ")");
 
-    public static final Pattern UPNP_VIOLATION = Pattern.compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:");
+    private static final Pattern PATTERN_VIOLATION = Pattern
+            .compile("urn:(" + Constants.REGEX_NAMESPACE + "):serviceId:");
 
     private String namespace;
     private String id;
@@ -90,7 +91,7 @@ public class ServiceId {
 
         // TODO: UPNP VIOLATION: Kodak Media Server doesn't provide any service ID token
         // urn:upnp-org:serviceId:
-        matcher = ServiceId.UPNP_VIOLATION.matcher(s);
+        matcher = PATTERN_VIOLATION.matcher(s);
         if (matcher.matches() && matcher.groupCount() >= 1) {
             SpecificationViolationReporter.report("No service ID token, defaulting to {}: {}", UNKNOWN, s);
             return new ServiceId(matcher.group(1), UNKNOWN);

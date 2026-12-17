@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  */
 public class NamedServiceType {
 
-    public static final Pattern PATTERN_DELIMITER = Pattern.compile("::");
+    private static final Pattern PATTERN_DELIMITER = Pattern.compile("::");
 
     private UDN udn;
     private ServiceType serviceType;
@@ -44,7 +44,7 @@ public class NamedServiceType {
     }
 
     public static NamedServiceType valueOf(String s) throws InvalidValueException {
-        String[] strings = PATTERN_DELIMITER.split(s, 3);
+        String[] strings = PATTERN_DELIMITER.split(s);
         if (strings.length != 2) {
             throw new InvalidValueException("Can't parse UDN::ServiceType from: " + s);
         }
