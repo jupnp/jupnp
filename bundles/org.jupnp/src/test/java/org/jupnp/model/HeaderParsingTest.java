@@ -20,8 +20,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpRequest;
@@ -41,6 +46,65 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
 class HeaderParsingTest {
+
+    @ParameterizedTest
+    @EnumSource(UpnpHeader.Type.class)
+    void newInstanceWithoutValueCreatesFirstHeaderType(UpnpHeader.Type type) {
+        UpnpHeader header = UpnpHeader.newInstance(type, null);
+        assertSame(type.getHeaderTypes()[0], header.getClass());
+        assertNotSame(header, UpnpHeader.newInstance(type, null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("headersWithMultipleTypes")
+    void newInstanceCreatesFirstHeaderTypeThatAcceptsValue(UpnpHeader.Type type, String value,
+            Class<? extends UpnpHeader> expected) {
+        UpnpHeader header = UpnpHeader.newInstance(type, value);
+        assertSame(expected, header.getClass());
+        assertEquals(value, header.getString());
+        assertTrue(type.isValidHeaderType(expected));
+    }
+
+    static Stream<Arguments> headersWithMultipleTypes() {
+        String udn = "uuid:MY-UUID-1234";
+        String udaDevice = "urn:schemas-upnp-org:device:MyDevice:1";
+        String udaService = "urn:schemas-upnp-org:service:MyService:1";
+        String device = "urn:foo-bar:device:MyDevice:1";
+        String service = "urn:foo-bar:service:MyService:1";
+        return Stream.of( //
+                Arguments.of(UpnpHeader.Type.USN, udn + "::upnp:rootdevice", USNRootDeviceHeader.class),
+                Arguments.of(UpnpHeader.Type.USN, udn + "::" + device, DeviceUSNHeader.class),
+                Arguments.of(UpnpHeader.Type.USN, udn + "::" + service, ServiceUSNHeader.class),
+                Arguments.of(UpnpHeader.Type.USN, udn, UDNHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, "upnp:rootdevice", RootDeviceHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, udaDevice, UDADeviceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, udaService, UDAServiceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, device, DeviceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, service, ServiceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, udn, UDNHeader.class),
+                Arguments.of(UpnpHeader.Type.NT, "upnp:event", NTEventHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, "ssdp:all", STAllHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, "upnp:rootdevice", RootDeviceHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, udaDevice, UDADeviceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, udaService, UDAServiceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, device, DeviceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, service, ServiceTypeHeader.class),
+                Arguments.of(UpnpHeader.Type.ST, udn, UDNHeader.class));
+    }
+
+    @Test
+    void headerTypesAreInParsingOrder() {
+        assertArrayEquals(new Class[] { USNRootDeviceHeader.class, DeviceUSNHeader.class, ServiceUSNHeader.class,
+                UDNHeader.class }, UpnpHeader.Type.USN.getHeaderTypes());
+        assertArrayEquals(
+                new Class[] { RootDeviceHeader.class, UDADeviceTypeHeader.class, UDAServiceTypeHeader.class,
+                        DeviceTypeHeader.class, ServiceTypeHeader.class, UDNHeader.class, NTEventHeader.class },
+                UpnpHeader.Type.NT.getHeaderTypes());
+        assertArrayEquals(
+                new Class[] { STAllHeader.class, RootDeviceHeader.class, UDADeviceTypeHeader.class,
+                        UDAServiceTypeHeader.class, DeviceTypeHeader.class, ServiceTypeHeader.class, UDNHeader.class },
+                UpnpHeader.Type.ST.getHeaderTypes());
+    }
 
     @Test
     void parseContentTypeHeader() {
