@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -48,10 +48,14 @@ public class IncomingDatagramMessage<O extends UpnpOperation> extends UpnpMessag
     }
 
     protected IncomingDatagramMessage(IncomingDatagramMessage<O> source) {
+        this(source, source.getLocalAddress());
+    }
+
+    protected IncomingDatagramMessage(IncomingDatagramMessage<O> source, InetAddress localAddress) {
         super(source);
         this.sourceAddress = source.getSourceAddress();
         this.sourcePort = source.getSourcePort();
-        this.localAddress = source.getLocalAddress();
+        this.localAddress = localAddress;
     }
 
     public InetAddress getSourceAddress() {

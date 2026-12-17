@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -26,8 +26,10 @@ public interface StreamClientConfiguration {
 
     /**
      * Used to execute the actual HTTP request, the StreamClient waits on the "current" thread for
-     * completion or timeout. You probably want to use the same executor service for both, so usually
-     * this is {@link org.jupnp.UpnpServiceConfiguration#getSyncProtocolExecutorService()}.
+     * completion or timeout. This must not be a bounded executor service that the callers of the
+     * StreamClient run on (such as {@link org.jupnp.UpnpServiceConfiguration#getSyncProtocolExecutorService()}):
+     * once all of its threads wait for requests that are queued behind them, no request can start before
+     * its caller gives up, and the UPnP stack stops processing anything.
      *
      * @return The <code>ExecutorService</code> to use for actual sending of HTTP requests.
      */

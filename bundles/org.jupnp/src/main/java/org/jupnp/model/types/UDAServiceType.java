@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -32,7 +32,7 @@ public class UDAServiceType extends ServiceType {
     // This pattern also accepts decimal versions, not only integers (as would be required by UDA), but cuts off
     // fractions
     public static final Pattern PATTERN = Pattern
-            .compile("urn:" + DEFAULT_NAMESPACE + ":service:(" + Constants.REGEX_TYPE + "):([0-9]+).*");
+            .compile("urn:" + DEFAULT_NAMESPACE + ":service:(" + Constants.REGEX_TYPE + "):([0-9]+).*", Pattern.DOTALL);
 
     public UDAServiceType(String type) {
         this(type, 1);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.io.StringReader;
 import java.lang.reflect.Constructor;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,6 +30,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import org.jupnp.model.XMLUtil;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.support.shared.AbstractMap;
+import org.jupnp.util.Exceptions;
 import org.jupnp.util.io.IO;
 import org.jupnp.xml.DOMParser;
 import org.jupnp.xml.SAXParser;
@@ -57,7 +59,17 @@ import org.xml.sax.SAXException;
  */
 public abstract class LastChangeParser extends SAXParser {
 
+    /**
+     * The sender of an event chooses how many of its values can't be read and how long they are. Only this many
+     * ignored values are logged per event, the others are counted.
+     */
+    private static final int MAX_LOGGED_IGNORED_VALUES = 3;
+
+    private static final int MAX_LOGGED_FIELD_LENGTH = 256;
+
     private final Logger logger = LoggerFactory.getLogger(LastChangeParser.class);
+
+    private int ignoredValues;
 
     public enum CONSTANTS {
         Event,
@@ -107,15 +119,15 @@ public abstract class LastChangeParser extends SAXParser {
         Event event = new Event();
         new RootHandler(event, this);
 
-        if (logger.isDebugEnabled()) {
-            logger.debug("Parsing 'LastChange' event XML content");
-            logger.debug(
-                    "===================================== 'LastChange' BEGIN ============================================");
-            logger.debug(xml);
-            logger.debug(
-                    "====================================== 'LastChange' END  ============================================");
+        logger.debug("Parsing 'LastChange' event XML content ({} characters)", xml.length());
+        ignoredValues = 0;
+        try {
+            parse(new InputSource(new StringReader(xml)));
+        } finally {
+            if (ignoredValues > MAX_LOGGED_IGNORED_VALUES) {
+                logger.warn("Error reading event XML, ignored {} values in total", ignoredValues);
+            }
         }
-        parse(new InputSource(new StringReader(xml)));
 
         logger.debug("Parsed event with instances IDs: {}", event.getInstanceIDs().size());
         if (logger.isTraceEnabled()) {
@@ -130,7 +142,16 @@ public abstract class LastChangeParser extends SAXParser {
         return event;
     }
 
+    private static String logField(String field) {
+        String bounded = field.length() <= MAX_LOGGED_FIELD_LENGTH ? field
+                : field.substring(0, MAX_LOGGED_FIELD_LENGTH) + "...";
+        // No control characters and Unicode line separators, the field must not start a new line in the log
+        return bounded.replaceAll("[\\p{Cntrl}\u0085\u2028\u2029]", " ");
+    }
+
     class RootHandler extends SAXParser.Handler<Event> {
+
+        private final Map<UnsignedIntegerFourBytes, InstanceID> instanceIDs = new HashMap<>();
 
         RootHandler(Event instance, SAXParser parser) {
             super(instance, parser);
@@ -147,8 +168,14 @@ public abstract class LastChangeParser extends SAXParser {
             if (CONSTANTS.InstanceID.equals(localName)) {
                 String valAttr = attributes.getValue(CONSTANTS.val.name());
                 if (valAttr != null) {
-                    InstanceID instanceID = new InstanceID(new UnsignedIntegerFourBytes(valAttr));
-                    getInstance().getInstanceIDs().add(instanceID);
+                    // A repeated ID continues its instance instead of adding another one for readers to look up
+                    UnsignedIntegerFourBytes id = new UnsignedIntegerFourBytes(valAttr);
+                    InstanceID instanceID = instanceIDs.get(id);
+                    if (instanceID == null) {
+                        instanceID = new Event.ParsedInstance(id);
+                        instanceIDs.put(id, instanceID);
+                        getInstance().getInstanceIDs().add(instanceID);
+                    }
                     new InstanceIDHandler(instanceID, this);
                 }
             }
@@ -176,8 +203,11 @@ public abstract class LastChangeParser extends SAXParser {
                     getInstance().getValues().add(esv);
                 }
             } catch (Exception e) {
-                // Don't exit, just log a warning
-                logger.warn("Error reading event XML, ignoring value", e);
+                // Don't exit, just log a warning (without stack trace and not for each value of the event)
+                if (ignoredValues++ < MAX_LOGGED_IGNORED_VALUES) {
+                    logger.warn("Error reading event XML, ignoring value '{}': {}", logField(localName),
+                            logField(Exceptions.unwrap(e).toString()));
+                }
             }
         }
 

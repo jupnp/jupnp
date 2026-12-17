@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -17,9 +17,13 @@ package org.jupnp.binding.staging;
 
 import java.net.URI;
 import java.net.URL;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 
+import org.jupnp.model.Constants;
+import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.DeviceDetails;
@@ -37,6 +41,13 @@ import org.jupnp.model.types.UDN;
  * @author Christian Bauer
  */
 public class MutableDevice {
+
+    /**
+     * How deep embedded devices may be nested below the root device of a descriptor, deeper descriptors are rejected.
+     * The UDA does not define a limit, but real devices have one or two levels, and the device graph is processed
+     * recursively and validated once per level.
+     */
+    public static final int MAX_EMBEDDED_DEVICE_DEPTH = 16;
 
     public UDN udn;
     public MutableUDAVersion udaVersion = new MutableUDAVersion();
@@ -60,15 +71,47 @@ public class MutableDevice {
     public MutableDevice parentDevice;
 
     public Device build(Device prototype) throws ValidationException {
+        validateGraphSize();
         // Note how all embedded devices inherit the version and baseURL of the root!
         return build(prototype, createDeviceVersion(), baseURL);
     }
 
+    /**
+     * The descriptor is what a remote device says about itself, the device graph built from it is kept in the
+     * registry: refuse descriptors which declare more devices, services and icons than any real device has.
+     */
+    protected void validateGraphSize() throws ValidationException {
+        int size = 0;
+        Deque<MutableDevice> devices = new ArrayDeque<>();
+        devices.push(this);
+        while (!devices.isEmpty() && size <= Constants.MAX_DESCRIPTOR_GRAPH_SIZE) {
+            MutableDevice device = devices.pop();
+            size += 1 + device.services.size() + device.icons.size();
+            devices.addAll(device.embeddedDevices);
+        }
+        if (size > Constants.MAX_DESCRIPTOR_GRAPH_SIZE) {
+            throw new ValidationException("Validation of device graph failed, call getErrors() on exception",
+                    List.of(new ValidationError(getClass(), "embeddedDevices", "Descriptor declares more than "
+                            + Constants.MAX_DESCRIPTOR_GRAPH_SIZE + " devices, services and icons")));
+        }
+    }
+
     public Device build(Device prototype, UDAVersion deviceVersion, URL baseURL) throws ValidationException {
+        return build(prototype, deviceVersion, baseURL, 0);
+    }
+
+    private Device build(Device prototype, UDAVersion deviceVersion, URL baseURL, int depth)
+            throws ValidationException {
+
+        if (depth > MAX_EMBEDDED_DEVICE_DEPTH) {
+            throw new ValidationException("Validation of device graph failed, call getErrors() on exception",
+                    List.of(new ValidationError(getClass(), "embeddedDevices",
+                            "Embedded devices are nested deeper than " + MAX_EMBEDDED_DEVICE_DEPTH + " levels")));
+        }
 
         List<Device> embeddedDevicesList = new ArrayList<>();
         for (MutableDevice embeddedDevice : embeddedDevices) {
-            embeddedDevicesList.add(embeddedDevice.build(prototype, deviceVersion, baseURL));
+            embeddedDevicesList.add(embeddedDevice.build(prototype, deviceVersion, baseURL, depth + 1));
         }
         return prototype.newInstance(udn, deviceVersion, createDeviceType(), createDeviceDetails(baseURL),
                 createIcons(), createServices(prototype), embeddedDevicesList);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -19,6 +19,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.header.ContentTypeHeader;
 import org.jupnp.model.message.header.UpnpHeader;
 import org.slf4j.Logger;
@@ -137,7 +138,7 @@ public abstract class UpnpMessage<O extends UpnpOperation> {
             }
             if (getBodyType().equals(BodyType.STRING)) {
                 String body = (String) getBody();
-                if (body.charAt(0) == '\ufeff') { /* utf8 BOM */
+                if (!body.isEmpty() && body.charAt(0) == '\ufeff') { /* utf8 BOM */
                     body = body.substring(1);
                 }
                 return body;
@@ -212,7 +213,9 @@ public abstract class UpnpMessage<O extends UpnpOperation> {
         try {
             return Charset.forName(charsetValue);
         } catch (UnsupportedCharsetException e) {
-            LOGGER.warn("UpnpMessage has unsupported charset '{}' using UTF-8 instead", charsetValue, e);
+            // The charset is chosen by the sender of the message, don't log a stack trace for it
+            LOGGER.warn("UpnpMessage has unsupported charset '{}' using UTF-8 instead",
+                    ModelUtil.toDiagnosticString(charsetValue));
             return StandardCharsets.UTF_8;
         }
     }

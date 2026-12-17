@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -17,6 +17,8 @@ package org.jupnp.model.message.header;
 
 import java.net.MalformedURLException;
 import java.net.URL;
+
+import org.jupnp.util.URIUtil;
 
 /**
  * TODO: UDA 1.1 says it should be RfC 3986 compatible.
@@ -43,7 +45,8 @@ public class LocationHeader extends UpnpHeader<URL> {
     @Override
     public void setString(String s) throws InvalidHeaderException {
         try {
-            URL url = new URL(s);
+            // Descriptors are retrieved with HTTP, the sender must not select any other URL handler
+            URL url = URIUtil.toHttpURL(s);
             setValue(url);
         } catch (MalformedURLException e) {
             throw new InvalidHeaderException("Invalid URI: " + e.getMessage(), e);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -17,6 +17,7 @@ package org.jupnp.support.avtransport.impl;
 
 import java.net.URI;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.jupnp.model.types.ErrorCode;
@@ -144,8 +145,9 @@ public class AVTransportService<T extends AVTransport> extends AbstractAVTranspo
     public void setPlayMode(UnsignedIntegerFourBytes instanceId, String newPlayMode) throws AVTransportException {
         AVTransport transport = findStateMachine(instanceId).getCurrentState().getTransport();
         try {
-            transport.setTransportSettings(new TransportSettings(PlayMode.valueOf(newPlayMode),
-                    transport.getTransportSettings().getRecQualityMode()));
+            PlayMode playMode = PlayMode.valueOf(Objects.requireNonNullElse(newPlayMode, ""));
+            transport.setTransportSettings(
+                    new TransportSettings(playMode, transport.getTransportSettings().getRecQualityMode()));
         } catch (IllegalArgumentException e) {
             throw new AVTransportException(AVTransportErrorCode.PLAYMODE_NOT_SUPPORTED,
                     "Unsupported play mode: " + newPlayMode);

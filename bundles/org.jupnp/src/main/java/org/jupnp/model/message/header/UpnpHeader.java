@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -16,8 +16,10 @@
 package org.jupnp.model.message.header;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,32 +40,56 @@ public abstract class UpnpHeader<T> {
      */
     public enum Type {
 
-        USN("USN", USNRootDeviceHeader.class, DeviceUSNHeader.class, ServiceUSNHeader.class, UDNHeader.class),
-        NT("NT", RootDeviceHeader.class, UDADeviceTypeHeader.class, UDAServiceTypeHeader.class, DeviceTypeHeader.class,
-                ServiceTypeHeader.class, UDNHeader.class, NTEventHeader.class),
-        NTS("NTS", NTSHeader.class),
-        HOST("HOST", HostHeader.class),
-        SERVER("SERVER", ServerHeader.class),
-        LOCATION("LOCATION", LocationHeader.class),
-        MAX_AGE("CACHE-CONTROL", MaxAgeHeader.class),
-        USER_AGENT("USER-AGENT", UserAgentHeader.class),
-        CONTENT_TYPE("CONTENT-TYPE", ContentTypeHeader.class),
-        MAN("MAN", MANHeader.class),
-        MX("MX", MXHeader.class),
-        ST("ST", STAllHeader.class, RootDeviceHeader.class, UDADeviceTypeHeader.class, UDAServiceTypeHeader.class,
-                DeviceTypeHeader.class, ServiceTypeHeader.class, UDNHeader.class),
-        EXT("EXT", EXTHeader.class),
-        SOAPACTION("SOAPACTION", SoapActionHeader.class),
-        TIMEOUT("TIMEOUT", TimeoutHeader.class),
-        CALLBACK("CALLBACK", CallbackHeader.class),
-        SID("SID", SubscriptionIdHeader.class),
-        SEQ("SEQ", EventSequenceHeader.class),
-        RANGE("RANGE", RangeHeader.class),
-        CONTENT_RANGE("CONTENT-RANGE", ContentRangeHeader.class),
-        PRAGMA("PRAGMA", PragmaHeader.class),
-
-        EXT_IFACE_MAC("X-CLING-IFACE-MAC", InterfaceMacHeader.class),
-        EXT_AV_CLIENT_INFO("X-AV-CLIENT-INFO", AVClientInfoHeader.class);
+        USN("USN", new LinkedHashMap<>() {
+            {
+                put(USNRootDeviceHeader.class, USNRootDeviceHeader::new);
+                put(DeviceUSNHeader.class, DeviceUSNHeader::new);
+                put(ServiceUSNHeader.class, ServiceUSNHeader::new);
+                put(UDNHeader.class, UDNHeader::new);
+            }
+        }),
+        NT("NT", new LinkedHashMap<>() {
+            {
+                put(RootDeviceHeader.class, RootDeviceHeader::new);
+                put(UDADeviceTypeHeader.class, UDADeviceTypeHeader::new);
+                put(UDAServiceTypeHeader.class, UDAServiceTypeHeader::new);
+                put(DeviceTypeHeader.class, DeviceTypeHeader::new);
+                put(ServiceTypeHeader.class, ServiceTypeHeader::new);
+                put(UDNHeader.class, UDNHeader::new);
+                put(NTEventHeader.class, NTEventHeader::new);
+            }
+        }),
+        NTS("NTS", Map.of(NTSHeader.class, NTSHeader::new)),
+        HOST("HOST", Map.of(HostHeader.class, HostHeader::new)),
+        SERVER("SERVER", Map.of(ServerHeader.class, ServerHeader::new)),
+        LOCATION("LOCATION", Map.of(LocationHeader.class, LocationHeader::new)),
+        MAX_AGE("CACHE-CONTROL", Map.of(MaxAgeHeader.class, MaxAgeHeader::new)),
+        USER_AGENT("USER-AGENT", Map.of(UserAgentHeader.class, UserAgentHeader::new)),
+        CONTENT_TYPE("CONTENT-TYPE", Map.of(ContentTypeHeader.class, ContentTypeHeader::new)),
+        MAN("MAN", Map.of(MANHeader.class, MANHeader::new)),
+        MX("MX", Map.of(MXHeader.class, MXHeader::new)),
+        ST("ST", new LinkedHashMap<>() {
+            {
+                put(STAllHeader.class, STAllHeader::new);
+                put(RootDeviceHeader.class, RootDeviceHeader::new);
+                put(UDADeviceTypeHeader.class, UDADeviceTypeHeader::new);
+                put(UDAServiceTypeHeader.class, UDAServiceTypeHeader::new);
+                put(DeviceTypeHeader.class, DeviceTypeHeader::new);
+                put(ServiceTypeHeader.class, ServiceTypeHeader::new);
+                put(UDNHeader.class, UDNHeader::new);
+            }
+        }),
+        EXT("EXT", Map.of(EXTHeader.class, EXTHeader::new)),
+        SOAPACTION("SOAPACTION", Map.of(SoapActionHeader.class, SoapActionHeader::new)),
+        TIMEOUT("TIMEOUT", Map.of(TimeoutHeader.class, TimeoutHeader::new)),
+        CALLBACK("CALLBACK", Map.of(CallbackHeader.class, CallbackHeader::new)),
+        SID("SID", Map.of(SubscriptionIdHeader.class, SubscriptionIdHeader::new)),
+        SEQ("SEQ", Map.of(EventSequenceHeader.class, EventSequenceHeader::new)),
+        RANGE("RANGE", Map.of(RangeHeader.class, RangeHeader::new)),
+        CONTENT_RANGE("CONTENT-RANGE", Map.of(ContentRangeHeader.class, ContentRangeHeader::new)),
+        PRAGMA("PRAGMA", Map.of(PragmaHeader.class, PragmaHeader::new)),
+        EXT_IFACE_MAC("X-CLING-IFACE-MAC", Map.of(InterfaceMacHeader.class, InterfaceMacHeader::new)),
+        EXT_AV_CLIENT_INFO("X-AV-CLIENT-INFO", Map.of(AVClientInfoHeader.class, AVClientInfoHeader::new));
 
         private static final Map<String, Type> byName = new HashMap<>() {
             {
@@ -74,23 +100,32 @@ public abstract class UpnpHeader<T> {
         };
 
         private final String httpName;
-        private final Class<? extends UpnpHeader>[] headerTypes;
+        // The iteration order matters when there are multiple types: the first one that accepts a value is used
+        private final Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerFactories;
 
-        Type(String httpName, Class<? extends UpnpHeader>... headerClass) {
+        Type(String httpName, Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerFactories) {
             this.httpName = httpName;
-            this.headerTypes = headerClass;
+            this.headerFactories = headerFactories;
         }
 
         public String getHttpName() {
             return httpName;
         }
 
+        /**
+         * @return The potential header subtypes, in the order in which they are tried when parsing a value.
+         */
+        @SuppressWarnings("unchecked")
         public Class<? extends UpnpHeader>[] getHeaderTypes() {
-            return headerTypes;
+            return headerFactories.keySet().toArray(new Class[0]);
         }
 
         public boolean isValidHeaderType(Class<? extends UpnpHeader> clazz) {
-            for (Class<? extends UpnpHeader> permissibleType : getHeaderTypes()) {
+            if (headerFactories.containsKey(clazz)) {
+                return true;
+            }
+
+            for (Class<? extends UpnpHeader> permissibleType : headerFactories.keySet()) {
                 if (permissibleType.isAssignableFrom(clazz)) {
                     return true;
                 }
@@ -148,20 +183,26 @@ public abstract class UpnpHeader<T> {
 
         // Try all the UPnP headers and see if one matches our value parsers
         UpnpHeader upnpHeader = null;
-        for (int i = 0; i < type.getHeaderTypes().length && upnpHeader == null; i++) {
-            Class<? extends UpnpHeader> headerClass = type.getHeaderTypes()[i];
+        for (Map.Entry<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> entry : type.headerFactories
+                .entrySet()) {
+            Class<? extends UpnpHeader> headerClass = entry.getKey();
             try {
                 logger.trace("Trying to parse '{}' with class: {}", type, headerClass.getSimpleName());
-                upnpHeader = headerClass.getDeclaredConstructor().newInstance();
+                upnpHeader = entry.getValue().get();
                 if (headerValue != null) {
                     upnpHeader.setString(headerValue);
                 }
+                break;
             } catch (InvalidHeaderException e) {
                 logger.trace("Invalid header value for tested type: {} - {}", headerClass.getSimpleName(),
                         e.getMessage());
                 upnpHeader = null;
-            } catch (Exception e) {
-                logger.error("Error instantiating header of type '{}' with value: {}", type, headerValue, e);
+            } catch (RuntimeException e) {
+                // The value comes from the sender of the message: a parser that fails with another exception has
+                // not accepted the value either, so don't log it as an error and don't return the unfinished header
+                logger.trace("Unparsable header value for tested type: {} - {}", headerClass.getSimpleName(),
+                        e.toString());
+                upnpHeader = null;
             }
 
         }

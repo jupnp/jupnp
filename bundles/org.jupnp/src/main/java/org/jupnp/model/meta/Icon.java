@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jupnp.model.Constants;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.types.BinHexDatatype;
@@ -178,9 +179,13 @@ public class Icon implements Validatable {
 
         if (getUri() == null) {
             errors.add(new ValidationError(getClass(), "uri", "URL is required"));
+        } else if (getUri().toString().length() > Constants.MAX_DESCRIPTOR_URL_LENGTH) {
+            errors.add(new ValidationError(getClass(), "uri",
+                    "URL is longer than " + Constants.MAX_DESCRIPTOR_URL_LENGTH + " characters"));
         } else {
             try {
-                URL testURI = getUri().toURL();
+                // Not URI#toURL(), the remote device must not select the URL handler that is looked up
+                URL testURI = URIUtil.toHttpURL(getUri());
                 if (testURI == null) {
                     throw new MalformedURLException();
                 }

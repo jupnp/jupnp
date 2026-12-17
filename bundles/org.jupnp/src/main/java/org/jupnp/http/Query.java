@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -16,8 +16,6 @@
 package org.jupnp.http;
 
 import java.net.URL;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -27,6 +25,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+
+import org.jupnp.util.URIUtil;
 
 /**
  * Parses query strings into multi-valued hashmaps. This should be part of the JDK.
@@ -76,8 +76,8 @@ public class Query {
                 name = pair;
                 value = null;
             } else {
-                name = URLDecoder.decode(pair.substring(0, pos), StandardCharsets.UTF_8);
-                value = URLDecoder.decode(pair.substring(pos + 1), StandardCharsets.UTF_8);
+                name = URIUtil.percentDecode(pair.substring(0, pos));
+                value = URIUtil.percentDecode(pair.substring(pos + 1));
             }
             List<String> list = parameters.computeIfAbsent(name, k -> new ArrayList<>());
             list.add(value);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -15,6 +15,8 @@
  */
 package org.jupnp.model.types;
 
+import java.util.regex.Pattern;
+
 /**
  * Combines a {@link UDN} with a {@link DeviceType}, string representation
  * is separated by double-colon.
@@ -22,6 +24,8 @@ package org.jupnp.model.types;
  * @author Christian Bauer
  */
 public class NamedDeviceType {
+
+    private static final Pattern PATTERN_DELIMITER = Pattern.compile("::");
 
     private UDN udn;
     private DeviceType deviceType;
@@ -40,7 +44,7 @@ public class NamedDeviceType {
     }
 
     public static NamedDeviceType valueOf(String s) throws InvalidValueException {
-        String[] strings = s.split("::");
+        String[] strings = PATTERN_DELIMITER.split(s);
         if (strings.length != 2) {
             throw new InvalidValueException("Can't parse UDN::DeviceType from: " + s);
         }

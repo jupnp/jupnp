@@ -8,7 +8,8 @@ jUPnP Core provides a UPnP stack for Android applications.
 Typically you'd write control point applications, as most Android systems today are small hand-held devices.
 You can however also write UPnP server applications on Android, all features of jUPnP Core are supported.
 
-Android platform level 15 (4.0) is required for jUPnP 2.x/3.x, use jUPnP 1.x to support older Android versions.
+Android 8.0 (API level 26) or newer is required for jUPnP 3.x and 4.x, use jUPnP 2.x to support older Android versions.
+The default desugaring of the Android Gradle plugin is sufficient, jUPnP does not need core library desugaring.
 
 :::note
 
@@ -72,8 +73,8 @@ You have to configure the built-in implementation of this service component in y
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
     <uses-sdk
-            android:targetSdkVersion="22"
-            android:minSdkVersion="15"/>
+            android:targetSdkVersion="26"
+            android:minSdkVersion="26"/>
 
     <application
             android:icon="@drawable/appicon"
@@ -105,25 +106,15 @@ Your client code has to handle such a situation anyway.
 jUPnP uses a custom configuration on Android, the `AndroidUpnpServiceConfiguration`, utilizing the Jetty transport and the `Recovering*` XML parsers and processors.
 See the Javadoc of the class for more information.
 
-*Jetty 9 libraries are required to use jUPnP on Android!*
+*The Jetty 9.4 transport and Jetty 9 libraries are required to use jUPnP on Android!*
 
 For example, these dependencies are usually required in a Maven POM for jUPnP to work on Android:
 
 ```xml
 <dependency>
-    <groupId>org.eclipse.jetty</groupId>
-    <artifactId>jetty-server</artifactId>
-    <version>${jetty.version}</version>
-</dependency>
-<dependency>
-    <groupId>org.eclipse.jetty</groupId>
-    <artifactId>jetty-servlet</artifactId>
-    <version>${jetty.version}</version>
-</dependency>
-<dependency>
-    <groupId>org.eclipse.jetty</groupId>
-    <artifactId>jetty-client</artifactId>
-    <version>${jetty.version}</version>
+    <groupId>org.jupnp</groupId>
+    <artifactId>org.jupnp.android</artifactId>
+    <version>${jupnp.version}</version>
 </dependency>
 <dependency>
     <groupId>org.slf4j</groupId>
@@ -131,6 +122,8 @@ For example, these dependencies are usually required in a Maven POM for jUPnP to
     <version>${slf4j.version}</version>
 </dependency>
 ```
+
+`org.jupnp.android` already depends on `org.jupnp` and the Jetty 9.4 transport (`org.jupnp.transport.jetty9`, which in turn pulls in `jetty-server`, `jetty-servlet` and `jetty-client`), so you don't need to add those yourself -- just an SLF4J binding, since libraries never dictate which one you use.
 
 The service component starts and stops the UPnP system when the service component is created and destroyed.
 This depends on how you access the service component from within your activities.

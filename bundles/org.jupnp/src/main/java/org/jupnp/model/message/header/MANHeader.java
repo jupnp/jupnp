@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -26,6 +26,8 @@ public class MANHeader extends UpnpHeader<String> {
     public static final Pattern PATTERN = Pattern.compile("\"(.+?)\"(;.+?)??");
     public static final Pattern NAMESPACE_PATTERN = Pattern.compile(";\\s?ns\\s?=\\s?([0-9]{2})");
 
+    private static final Pattern LINE_TERMINATOR = Pattern.compile("[\\r\\n\\x{85}\\x{2028}\\x{2029}]");
+
     public String namespace;
 
     public MANHeader() {
@@ -42,6 +44,10 @@ public class MANHeader extends UpnpHeader<String> {
 
     @Override
     public void setString(String s) throws InvalidHeaderException {
+
+        if (LINE_TERMINATOR.matcher(s).find()) {
+            throw new InvalidHeaderException("Invalid MAN header value: " + s);
+        }
 
         Matcher matcher = PATTERN.matcher(s);
         if (matcher.matches()) {

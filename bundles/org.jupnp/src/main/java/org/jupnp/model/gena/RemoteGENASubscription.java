@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -42,6 +42,8 @@ import org.jupnp.model.types.UnsignedIntegerFourBytes;
  */
 public abstract class RemoteGENASubscription extends GENASubscription<RemoteService> {
 
+    private boolean terminated;
+
     protected PropertyChangeSupport propertyChangeSupport = new PropertyChangeSupport(this);
 
     protected RemoteGENASubscription(RemoteService service, int requestedDurationSeconds) {
@@ -49,7 +51,7 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
     }
 
     public URL getEventSubscriptionURL() {
-        return getService().getDevice().normalizeURI(getService().getEventSubscriptionURI());
+        return getService().getDevice().normalizeServiceURI(getService().getEventSubscriptionURI());
     }
 
     public List<URL> getEventCallbackURLs(List<NetworkAddress> activeStreamServers, Namespace namespace) {
@@ -68,7 +70,9 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
      */
 
     public synchronized void establish() {
-        established();
+        if (!terminated) {
+            established();
+        }
     }
 
     public synchronized void fail(UpnpResponse responseStatus) {
@@ -76,10 +80,16 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
     }
 
     public synchronized void end(CancelReason reason, UpnpResponse response) {
-        ended(reason, response);
+        if (!terminated) {
+            terminated = true;
+            ended(reason, response);
+        }
     }
 
     public synchronized void receive(UnsignedIntegerFourBytes sequence, Collection<StateVariableValue> newValues) {
+        if (terminated) {
+            return;
+        }
 
         if (this.currentSequence != null) {
 
