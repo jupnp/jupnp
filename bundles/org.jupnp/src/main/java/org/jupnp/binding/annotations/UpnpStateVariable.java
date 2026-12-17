@@ -47,6 +47,12 @@ public @interface UpnpStateVariable {
 
     Class allowedValueRangeProvider() default void.class;
 
+    /**
+     * Whether SOAP input arguments must satisfy this state variable's allowed values or range.
+     * Set to false when the action handler validates device- or instance-specific capabilities.
+     */
+    boolean enforceAllowedValues() default true;
+
     boolean sendEvents() default true;
 
     int eventMaximumRateMilliseconds() default 0;

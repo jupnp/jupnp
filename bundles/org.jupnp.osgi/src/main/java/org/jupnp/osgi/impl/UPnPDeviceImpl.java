@@ -19,6 +19,8 @@ import java.util.ArrayList;
 import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.DeviceDetails;
@@ -33,7 +35,7 @@ import org.osgi.service.upnp.UPnPService;
 public class UPnPDeviceImpl implements UPnPDevice {
     private Device<?, ?, ?> device;
     private UPnPServiceImpl[] services;
-    private Hashtable<String, UPnPService> servicesIndex;
+    private Map<String, UPnPService> servicesIndex;
     private UPnPIconImpl[] icons;
     private Dictionary<String, Object> descriptions = new Hashtable<>();
 
@@ -98,7 +100,7 @@ public class UPnPDeviceImpl implements UPnPDevice {
 
         if (device.getServices() != null && device.getServices().length != 0) {
             List<UPnPServiceImpl> list = new ArrayList<>();
-            servicesIndex = new Hashtable<>();
+            servicesIndex = new ConcurrentHashMap<>();
 
             for (Service<?, ?> service : device.getServices()) {
                 UPnPServiceImpl item = new UPnPServiceImpl(service);

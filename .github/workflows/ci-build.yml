@@ -4,13 +4,13 @@ on:
   push:
     branches:
       - 'main'
+      - '[0-9]+.[0-9]+.x'
     paths-ignore:
       - 'website/**'
   pull_request:
     branches:
       - 'main'
-    paths-ignore:
-      - 'website/**'
+      - '[0-9]+.[0-9]+.x'
   workflow_dispatch:
 
 permissions:
@@ -24,8 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: [ '11', '17', '21', '25', '26' ]
-        os: [ 'ubuntu-24.04' ]
+        java: [ '11', '17', '21', '25', '27' ]
+        os: [ 'ubuntu-26.04' ]
         include:
           - java: '11'
             os: 'macos-26'
@@ -74,11 +74,66 @@ jobs:
           echo "::error::Files have changed: $CHANGED_FILES"
           exit 1
 
+  build-verification:
+    name: Build verification
+    if: always()
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+    steps:
+      - name: Check build matrix result
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$BUILD_RESULT" == success ]]; then
+            exit 0
+          fi
+
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+          # GitHub has a shortage of macOS arm64 runners and cancels jobs that wait too long (about 15 minutes) for one.
+          # See https://github.com/orgs/community/discussions/211885
+          # Tolerate only these jobs: they never ran and report runner_id 0, whereas manually cancelled jobs have no runner_id.
+          # This workaround can be removed once macOS runners are reliably available again.
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            .jobs
+            | sort_by(.name)[]
+            | select(.name | startswith("Build ("))
+            | select(.conclusion != "success")
+            | (.conclusion == "cancelled" and .runner_id == 0 and any(.labels[]; startswith("macos-"))) as $no_runner
+            | [.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled") | .name] as $steps
+            | (if $no_runner then "no-runner" else "failed" end)
+              + " - [\(.name)](\(.html_url)) — **\(if $no_runner then "no runner available" else .conclusion // .status end)**"
+              + (if $steps == [] then "" else " (\($steps | join(", ")))" end)
+          ') || jobs=''
+          details=$(sed -E 's/^(no-runner|failed) //' <<< "$jobs")
+
+          if [[ -n "$jobs" ]] && ! grep -q '^failed ' <<< "$jobs"; then
+            echo '::warning::The macOS build did not run because no GitHub-hosted runner was available. All other builds passed.'
+            printf 'All builds that ran passed, but no GitHub-hosted runner was available for macOS. [Open the CI run](%s).\n' "$run_url" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n%s\n' "$details" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          printf '::error::The build matrix reported %s. See the Build verification summary for job details.\n' "$BUILD_RESULT"
+          printf 'The build matrix reported **%s**. [Open the CI run](%s).\n' "$BUILD_RESULT" "$run_url" >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -n "$details" ]]; then
+            printf '\n%s\n' "$details" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit 1
+
   publish-snapshot:
     name: Publish snapshot
-    if: github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-24.04
+    # Without a status function, GitHub also skips this job when a tolerated macOS job was cancelled.
+    if: >-
+      !cancelled() && needs.build-verification.result == 'success' &&
+      github.ref_type == 'branch' && (github.ref_name == github.event.repository.default_branch || endsWith(github.ref_name, '.x'))
+    needs: build-verification
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout
@@ -92,11 +147,37 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
-          server-id: central
-          server-username: CENTRAL_USERNAME
-          server-password: CENTRAL_PASSWORD
+          server-id: sonatype-central
+          server-username-env-var: CENTRAL_USERNAME
+          server-password-env-var: CENTRAL_PASSWORD
+          mvn-server-repository-origins: |
+            sonatype-central:https://central.sonatype.com
+
+      # App-authenticated release pushes also trigger CI; only deploy snapshots here.
+      - name: Check snapshot version
+        id: snapshot-version
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" && ! "$GITHUB_REF_NAME" =~ ^[0-9]+\.[0-9]+\.x$ ]]; then
+            exit 0
+          fi
+
+          version="$(./mvnw -B -ntp help:evaluate -Dexpression=project.version -q -DforceStdout)"
+          if [[ "$version" != *-SNAPSHOT ]]; then
+            exit 0
+          fi
+
+          if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" && "$version" != "${GITHUB_REF_NAME%.x}".* ]]; then
+            echo "::warning::Skipping snapshot $version outside the $GITHUB_REF_NAME release line"
+            exit 0
+          fi
+
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - name: Publish snapshot
+        if: steps.snapshot-version.outputs.publish == 'true'
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}

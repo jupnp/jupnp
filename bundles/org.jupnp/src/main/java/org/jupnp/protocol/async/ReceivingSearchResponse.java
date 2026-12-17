@@ -69,8 +69,12 @@ public class ReceivingSearchResponse extends ReceivingAsync<IncomingSearchRespon
         logger.trace("Received device search response: {}", rdIdentity);
 
         if (getUpnpService().getRegistry().update(rdIdentity)) {
-            logger.trace("Remote device was already known: {}", udn);
-            return;
+            RemoteDevice registeredDevice = getUpnpService().getRegistry().getRemoteDevice(udn, false);
+            if (registeredDevice == null || !RetrieveRemoteDescriptors.isDescriptorRetryDue(registeredDevice)) {
+                logger.trace("Remote device was already known: {}", udn);
+                return;
+            }
+            logger.trace("Remote device was already known but its services have not been described: {}", udn);
         }
 
         RemoteDevice rd;

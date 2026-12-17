@@ -16,6 +16,8 @@
 package org.jupnp.transport.impl;
 
 import java.io.StringReader;
+import java.util.HashMap;
+import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.FactoryConfigurationError;
@@ -30,6 +32,7 @@ import org.jupnp.model.meta.StateVariable;
 import org.jupnp.model.state.StateVariableValue;
 import org.jupnp.model.types.InvalidValueException;
 import org.jupnp.transport.spi.GENAEventProcessor;
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -51,7 +54,7 @@ public class GENAEventProcessorImpl extends PooledXmlProcessor implements GENAEv
     private final Logger logger = LoggerFactory.getLogger(GENAEventProcessor.class);
 
     protected DocumentBuilderFactory createDocumentBuilderFactory() throws FactoryConfigurationError {
-        return DocumentBuilderFactory.newInstance();
+        return XmlParserSecurity.newDocumentBuilderFactory();
     }
 
     @Override
@@ -136,7 +139,12 @@ public class GENAEventProcessorImpl extends PooledXmlProcessor implements GENAEv
     protected void readProperties(Element propertysetElement, IncomingEventRequestMessage message) {
         NodeList propertysetElementChildren = propertysetElement.getChildNodes();
 
-        StateVariable[] stateVariables = message.getService().getStateVariables();
+        // Indexed by name, so that not every element of the message is compared with every state variable. Not
+        // Service#getStateVariable(), which also answers the virtual names of the QueryStateVariable action.
+        Map<String, StateVariable> stateVariables = new HashMap<>();
+        for (StateVariable stateVariable : message.getService().getStateVariables()) {
+            stateVariables.put(stateVariable.getName(), stateVariable);
+        }
 
         for (int i = 0; i < propertysetElementChildren.getLength(); i++) {
             Node propertysetChild = propertysetElementChildren.item(i);
@@ -157,17 +165,15 @@ public class GENAEventProcessorImpl extends PooledXmlProcessor implements GENAEv
                     }
 
                     String stateVariableName = getUnprefixedNodeName(propertyChild);
-                    for (StateVariable stateVariable : stateVariables) {
-                        if (stateVariable.getName().equals(stateVariableName)) {
-                            logger.trace("Reading state variable value: {}", stateVariableName);
-                            String value = XMLUtil.getTextContent(propertyChild);
-                            try {
-                                message.getStateVariableValues().add(new StateVariableValue(stateVariable, value));
-                            } catch (InvalidValueException e) {
-                                logger.debug("Value {} for the state variable {} ignored: {}", value, stateVariableName,
-                                        e.getMessage());
-                            }
-                            break;
+                    StateVariable stateVariable = stateVariables.get(stateVariableName);
+                    if (stateVariable != null) {
+                        logger.trace("Reading state variable value: {}", stateVariableName);
+                        String value = XMLUtil.getTextContent(propertyChild);
+                        try {
+                            message.getStateVariableValues().add(new StateVariableValue(stateVariable, value));
+                        } catch (InvalidValueException e) {
+                            logger.debug("Value {} for the state variable {} ignored: {}", value, stateVariableName,
+                                    e.getMessage());
                         }
                     }
 

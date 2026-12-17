@@ -20,7 +20,6 @@ import static org.jupnp.model.XMLUtil.appendNewElementIfNotNull;
 
 import java.io.StringReader;
 import java.net.URI;
-import java.net.URL;
 import java.util.Locale;
 
 import javax.xml.parsers.DocumentBuilder;
@@ -50,6 +49,8 @@ import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
 import org.jupnp.util.MimeType;
 import org.jupnp.util.SpecificationViolationReporter;
+import org.jupnp.util.URIUtil;
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -91,8 +92,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
             // And by the way... try this with JAXB instead of manual DOM processing! And you thought it couldn't get
             // worse....
 
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
+            DocumentBuilderFactory factory = XmlParserSecurity.newDocumentBuilderFactory();
             try {
                 factory.setAttribute("http://apache.org/xml/properties/locale", Locale.ROOT);
             } catch (IllegalArgumentException e) {
@@ -101,6 +101,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
             }
             DocumentBuilder documentBuilder = factory.newDocumentBuilder();
             documentBuilder.setErrorHandler(this);
+            documentBuilder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
 
             Document d = documentBuilder.parse(new InputSource(
                     // TODO: UPNP VIOLATION: Virgin Media Superhub sends trailing spaces/newlines after last XML
@@ -172,7 +173,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
                     String urlString = XMLUtil.getTextContent(rootChild);
                     if (urlString != null && !urlString.isEmpty()) {
                         // We hope it's RFC 2396 and RFC 2732 compliant
-                        descriptor.baseURL = new URL(urlString);
+                        descriptor.baseURL = URIUtil.toHttpURL(urlString);
                     }
                 } catch (Exception e) {
                     throw new DescriptorBindingException("Invalid URLBase: " + e.getMessage());
@@ -273,7 +274,11 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
                 }
             } else if (ELEMENT.X_DLNACAP.equals(deviceNodeChild)
                     && Descriptor.Device.DLNA_PREFIX.equals(deviceNodeChild.getPrefix())) {
-                descriptor.dlnaCaps = DLNACaps.valueOf(XMLUtil.getTextContent(deviceNodeChild));
+                try {
+                    descriptor.dlnaCaps = DLNACaps.valueOf(XMLUtil.getTextContent(deviceNodeChild));
+                } catch (InvalidValueException e) {
+                    logger.debug("Ignoring X_DLNACAP value: {}", e.getMessage());
+                }
             }
         }
     }
@@ -311,7 +316,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
                             icon.depth = Integer.parseInt(depth);
                         } catch (NumberFormatException e) {
                             SpecificationViolationReporter.report("Invalid icon depth '{}', using 16 as default: {}",
-                                    depth, e);
+                                    depth, e.getMessage());
                             icon.depth = 16;
                         }
                     } else if (ELEMENT.url.equals(iconChild)) {
@@ -381,6 +386,12 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
 
     public void hydrateDeviceList(MutableDevice descriptor, Node deviceListNode) throws DescriptorBindingException {
 
+        // The nesting is chosen by the remote device and hydration is recursive, so it has to be limited
+        int depth = 1;
+        for (MutableDevice parent = descriptor.parentDevice; parent != null; parent = parent.parentDevice) {
+            depth++;
+        }
+
         NodeList deviceListNodeChildren = deviceListNode.getChildNodes();
         for (int i = 0; i < deviceListNodeChildren.getLength(); i++) {
             Node deviceListNodeChild = deviceListNodeChildren.item(i);
@@ -390,6 +401,10 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
             }
 
             if (ELEMENT.device.equals(deviceListNodeChild)) {
+                if (depth > MutableDevice.MAX_EMBEDDED_DEVICE_DEPTH) {
+                    throw new DescriptorBindingException("Embedded devices are nested deeper than "
+                            + MutableDevice.MAX_EMBEDDED_DEVICE_DEPTH + " levels");
+                }
                 MutableDevice embeddedDevice = new MutableDevice();
                 embeddedDevice.parentDevice = descriptor;
                 descriptor.embeddedDevices.add(embeddedDevice);
@@ -621,7 +636,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
             //
             return URI.create("./" + uri);
         } catch (IllegalArgumentException e) {
-            SpecificationViolationReporter.report("Illegal URI '{}', ignoring value", uri, e);
+            SpecificationViolationReporter.report("Illegal URI '{}', ignoring value: {}", uri, e.getMessage());
             // Ignore
         }
         return null;

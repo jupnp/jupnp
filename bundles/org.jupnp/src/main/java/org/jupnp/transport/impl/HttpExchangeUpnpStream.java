@@ -92,7 +92,7 @@ public abstract class HttpExchangeUpnpStream extends UpnpStream {
             // Body
             byte[] bodyBytes;
             try (InputStream is = getHttpExchange().getRequestBody()) {
-                bodyBytes = IO.readAllBytes(is);
+                bodyBytes = IO.readAllBytes(is, MAX_REQUEST_BODY_SIZE);
             }
 
             logger.trace("Reading request body bytes: {}", bodyBytes.length);

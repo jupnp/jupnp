@@ -144,7 +144,13 @@ public abstract class DLNAHeader<T> extends UpnpHeader<T> {
                 LOGGER.trace("Invalid header value for tested type: {} - {}", headerClass.getSimpleName(),
                         e.getMessage());
                 upnpHeader = null;
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
+                // The value comes from the sender of the message: a parser that fails with another exception has
+                // not accepted the value either, so don't log it as an error and don't return the unfinished header
+                LOGGER.trace("Unparsable header value for tested type: {} - {}", headerClass.getSimpleName(),
+                        e.toString());
+                upnpHeader = null;
+            } catch (ReflectiveOperationException e) {
                 LOGGER.error("Error instantiating header of type '{}' with value: {}", type, headerValue, e);
             }
 

@@ -46,11 +46,11 @@ import org.jupnp.support.renderingcontrol.lastchange.RenderingControlVariable;
 @UpnpService(serviceId = @UpnpServiceId("RenderingControl"), serviceType = @UpnpServiceType(value = "RenderingControl", version = 1), stringConvertibleTypes = LastChange.class)
 @UpnpStateVariables({ @UpnpStateVariable(name = "PresetNameList", sendEvents = false, datatype = "string"),
         @UpnpStateVariable(name = "Mute", sendEvents = false, datatype = "boolean"),
-        @UpnpStateVariable(name = "Volume", sendEvents = false, datatype = "ui2", allowedValueMinimum = 0, allowedValueMaximum = 100),
-        @UpnpStateVariable(name = "VolumeDB", sendEvents = false, datatype = "i2", allowedValueMinimum = -36864, allowedValueMaximum = 32767),
+        @UpnpStateVariable(name = "Volume", sendEvents = false, datatype = "ui2", allowedValueMinimum = 0, allowedValueMaximum = 100, enforceAllowedValues = false),
+        @UpnpStateVariable(name = "VolumeDB", sendEvents = false, datatype = "i2", allowedValueMinimum = -36864, allowedValueMaximum = 32767, enforceAllowedValues = false),
         @UpnpStateVariable(name = "Loudness", sendEvents = false, datatype = "boolean"),
-        @UpnpStateVariable(name = "A_ARG_TYPE_Channel", sendEvents = false, allowedValuesEnum = Channel.class),
-        @UpnpStateVariable(name = "A_ARG_TYPE_PresetName", sendEvents = false, allowedValuesEnum = PresetName.class),
+        @UpnpStateVariable(name = "A_ARG_TYPE_Channel", sendEvents = false, allowedValuesEnum = Channel.class, enforceAllowedValues = false),
+        @UpnpStateVariable(name = "A_ARG_TYPE_PresetName", sendEvents = false, allowedValuesEnum = PresetName.class, enforceAllowedValues = false),
         @UpnpStateVariable(name = "A_ARG_TYPE_InstanceID", sendEvents = false, datatype = "ui4")
 
 })
@@ -119,6 +119,9 @@ public abstract class AbstractAudioRenderingControl implements LastChangeDelegat
     @UpnpAction
     public void selectPreset(@UpnpInputArgument(name = "InstanceID") UnsignedIntegerFourBytes instanceId,
             @UpnpInputArgument(name = "PresetName") String presetName) throws RenderingControlException {
+        if (!PresetName.FactoryDefaults.name().equals(presetName)) {
+            throw new RenderingControlException(RenderingControlErrorCode.INVALID_PRESET_NAME);
+        }
     }
 
     @UpnpAction(out = @UpnpOutputArgument(name = "CurrentMute", stateVariable = "Mute"))

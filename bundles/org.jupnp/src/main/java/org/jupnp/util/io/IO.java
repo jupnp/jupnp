@@ -51,12 +51,29 @@ public class IO {
      * @throws IOException if an I/O error occurs
      */
     public static byte[] readAllBytes(InputStream inputStream) throws IOException {
+        return readAllBytes(inputStream, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Read the given InputStream into a byte array, giving up as soon as the stream turns out to be longer than
+     * <code>maxBytes</code>. Use this for streams of untrusted (e.g. network) origin, so that a peer can not make
+     * the caller buffer an arbitrary amount of data.
+     *
+     * @param inputStream the InputStream to be read
+     * @param maxBytes the maximum number of bytes to accept from the InputStream
+     * @return a byte array containing the data from the InputStream
+     * @throws IOException if an I/O error occurs or the InputStream contains more than <code>maxBytes</code> bytes
+     */
+    public static byte[] readAllBytes(InputStream inputStream, int maxBytes) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         int nRead;
         byte[] data = new byte[1024];
 
         // Read data from InputStream in chunks of 1024 bytes
         while ((nRead = inputStream.read(data, 0, data.length)) != -1) {
+            if (nRead > maxBytes - buffer.size()) {
+                throw new IOException("Input exceeds the maximum size of " + maxBytes + " bytes");
+            }
             // Write the read data into ByteArrayOutputStream
             buffer.write(data, 0, nRead);
         }

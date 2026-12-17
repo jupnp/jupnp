@@ -17,8 +17,7 @@ package org.jupnp.support.model;
 
 import java.net.URI;
 
-import javax.xml.parsers.DocumentBuilderFactory;
-
+import org.jupnp.transport.impl.PooledXmlProcessor;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
@@ -41,6 +40,23 @@ import org.w3c.dom.Element;
  * </pre>
  */
 public class DescMeta<M> {
+
+    /**
+     * Shares the XML factory between all instances, because looking it up is expensive. It is created when a metadata
+     * document is created for the first time.
+     */
+    private static final class XMLGenerator extends PooledXmlProcessor {
+
+        static final XMLGenerator INSTANCE = new XMLGenerator();
+
+        private XMLGenerator() {
+            super(0);
+        }
+
+        Document createDocument() throws Exception {
+            return newDocument();
+        }
+    }
 
     protected String id;
     protected String type;
@@ -89,11 +105,14 @@ public class DescMeta<M> {
         this.metadata = metadata;
     }
 
+    /**
+     * Creates a new metadata document with a desc-wrapper root element.
+     *
+     * @return A new DOM Document with the desc-wrapper root element
+     */
     public Document createMetadataDocument() {
         try {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(true);
-            Document d = factory.newDocumentBuilder().newDocument();
+            Document d = XMLGenerator.INSTANCE.createDocument();
             Element rootElement = d.createElementNS(DIDLContent.DESC_WRAPPER_NAMESPACE_URI, "desc-wrapper");
             d.appendChild(rootElement);
             return d;

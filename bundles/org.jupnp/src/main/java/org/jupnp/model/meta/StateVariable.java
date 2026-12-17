@@ -22,7 +22,6 @@ import org.jupnp.model.ModelUtil;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.types.Datatype;
-import org.jupnp.util.SpecificationViolationReporter;
 
 /**
  * The metadata of a named state variable.
@@ -78,7 +77,7 @@ public class StateVariable<S extends Service> implements Validatable {
         if (getName() == null || getName().isEmpty()) {
             errors.add(new ValidationError(getClass(), "name", "StateVariable without name of: " + getService()));
         } else if (!ModelUtil.isValidUDAName(getName())) {
-            SpecificationViolationReporter.report(getService().getDevice(), "Invalid state variable name: {}", this);
+            ValidationReports.report(getService().getDevice(), "Invalid state variable name: {}", this);
         }
 
         errors.addAll(getTypeDetails().validate());

@@ -26,6 +26,13 @@ import java.util.TimeZone;
  */
 public class DateTimeDatatype extends AbstractDatatype<Calendar> {
 
+    /**
+     * Longer values are rejected without parsing them. The longest well-formed value,
+     * <code>yyyy-MM-dd'T'HH:mm:ss+hh:mm</code>, has 25 characters, and the time {@link SimpleDateFormat} needs to parse
+     * a run of digits grows with the square of its length.
+     */
+    public static final int MAX_VALUE_LENGTH = 256;
+
     protected String[] readFormats;
     protected String writeFormat;
 
@@ -38,6 +45,11 @@ public class DateTimeDatatype extends AbstractDatatype<Calendar> {
     public Calendar valueOf(String s) throws InvalidValueException {
         if (s.isEmpty()) {
             return null;
+        }
+
+        if (s.length() > MAX_VALUE_LENGTH) {
+            throw new InvalidValueException(
+                    "Can't parse date/time, value is longer than " + MAX_VALUE_LENGTH + " characters: " + s.length());
         }
 
         Date d = getDateValue(s, readFormats);

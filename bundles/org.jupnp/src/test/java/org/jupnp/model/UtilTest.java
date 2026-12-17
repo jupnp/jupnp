@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.net.InetAddress;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -30,6 +31,7 @@ import javax.xml.transform.stream.StreamResult;
 
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.jupnp.util.URIUtil;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.xml.sax.InputSource;
@@ -272,5 +274,38 @@ class UtilTest {
     @Test
     void parseInvalidTimeString() {
         assertThrows(IllegalArgumentException.class, () -> ModelUtil.fromTimeString("00-00:11.123"));
+    }
+
+    @Test
+    void parseIPLiterals() throws Exception {
+        assertEquals(InetAddress.getByAddress(new byte[] { (byte) 192, (byte) 168, 1, 10 }),
+                URIUtil.parseIPLiteral("192.168.1.10"));
+        assertEquals(InetAddress.getByAddress(new byte[4]), URIUtil.parseIPLiteral("0.0.0.0"));
+        assertEquals(InetAddress.getByAddress(new byte[] { -1, -1, -1, -1 }),
+                URIUtil.parseIPLiteral("255.255.255.255"));
+
+        byte[] ipv6 = new byte[16];
+        ipv6[0] = 0x20;
+        ipv6[1] = 0x01;
+        ipv6[2] = 0x0d;
+        ipv6[3] = (byte) 0xb8;
+        ipv6[15] = 0x10;
+        for (String literal : new String[] { "[2001:db8::10]", "[2001:DB8:0:0:0:0:0:10]",
+                "[2001:0db8:0000:0000:0000:0000:0000:0010]", "[2001:db8::0.0.0.16]", "[2001:db8::10%25eth0]" }) {
+            assertEquals(InetAddress.getByAddress(ipv6), URIUtil.parseIPLiteral(literal), literal);
+        }
+        assertEquals(InetAddress.getByAddress(new byte[16]), URIUtil.parseIPLiteral("[::]"));
+        // An IPv4-mapped IPv6 address is the IPv4 address, as for InetAddress
+        assertEquals(InetAddress.getByAddress(new byte[] { (byte) 192, (byte) 168, 1, 10 }),
+                URIUtil.parseIPLiteral("[::ffff:192.168.1.10]"));
+
+        // Several of these would make InetAddress.getByName() query the name service on some platforms
+        for (String notALiteral : new String[] { null, "", "device.example", "localhost", "deadbeef", "127.1",
+                "2130706433", "0x7f.0.0.1", "0177.0.0.1", "192.168.001.010", "256.1.1.1", "300.1.1.1", "1.2.3",
+                "1.2.3.4.5", "1.2.3.4:80", " 1.2.3.4", "::1", "[]", "[abc]", "[1.2.3.4]", "[:1::]", "[1::2::3]",
+                "[1:2:3:4:5:6:7]", "[1:2:3:4:5:6:7:8:9]", "[1:2:3:4::5:6:7:8]", "[12345::]", "[::ffff:01.2.3.4]",
+                "[fe80::1%]", "[::1]:80" }) {
+            assertNull(URIUtil.parseIPLiteral(notALiteral), notALiteral);
+        }
     }
 }

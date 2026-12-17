@@ -42,6 +42,8 @@ public abstract class UnsignedVariableInteger {
         }
     }
 
+    private static final int MAX_REPORTED_VALUE_LENGTH = 32;
+
     protected long value;
 
     protected UnsignedVariableInteger() {
@@ -55,10 +57,18 @@ public abstract class UnsignedVariableInteger {
         if (s.startsWith("-")) {
             // Don't throw exception, just cut it!
             // TODO: UPNP VIOLATION: Twonky Player returns "-1" as the track number
-            SpecificationViolationReporter.report("Invalid negative integer value '" + s + "', assuming value 0!");
+            // The value comes from a remote peer: report it in limited length and without control characters
+            SpecificationViolationReporter.report("Invalid negative integer value '{}', assuming value 0!",
+                    reportedValue(s));
             s = "0";
         }
         setValue(Long.parseLong(s.trim()));
+    }
+
+    private static String reportedValue(String s) {
+        String bounded = s.length() <= MAX_REPORTED_VALUE_LENGTH ? s
+                : s.substring(0, MAX_REPORTED_VALUE_LENGTH) + "...";
+        return bounded.replaceAll("[\\p{Cntrl}\u0085\u2028\u2029]", "?");
     }
 
     protected UnsignedVariableInteger setValue(long value) {

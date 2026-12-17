@@ -27,7 +27,7 @@ import org.jupnp.model.Constants;
 public class MaxAgeHeader extends UpnpHeader<Integer> {
 
     // UDA 1.1 expands on the rules in UDA 1.0 and clearly says that anything but max-age has to be ignored
-    public static final Pattern MAX_AGE_REGEX = Pattern.compile(".*max-age\\s*=\\s*([0-9]+).*");
+    public static final Pattern MAX_AGE_REGEX = Pattern.compile(".*max-age\\s*=\\s*([0-9]+).*", Pattern.DOTALL);
 
     public MaxAgeHeader(Integer maxAge) {
         setValue(maxAge);
@@ -45,8 +45,13 @@ public class MaxAgeHeader extends UpnpHeader<Integer> {
             throw new InvalidHeaderException("Invalid cache-control value, can't parse max-age seconds: " + s);
         }
 
-        Integer maxAge = Integer.parseInt(matcher.group(1));
-        setValue(maxAge);
+        try {
+            setValue(Integer.parseInt(matcher.group(1)));
+        } catch (NumberFormatException e) {
+            // More seconds than an int can hold: use the default instead of rejecting the header, a message without
+            // max-age is ignored and the device would not be discovered
+            setValue(Constants.MIN_ADVERTISEMENT_AGE_SECONDS);
+        }
     }
 
     @Override

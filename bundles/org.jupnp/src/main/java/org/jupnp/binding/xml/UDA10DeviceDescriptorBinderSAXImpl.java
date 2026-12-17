@@ -16,7 +16,6 @@
 package org.jupnp.binding.xml;
 
 import java.io.StringReader;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,6 +34,7 @@ import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
 import org.jupnp.util.MimeType;
 import org.jupnp.util.SpecificationViolationReporter;
+import org.jupnp.util.URIUtil;
 import org.jupnp.xml.SAXParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -113,7 +113,7 @@ public class UDA10DeviceDescriptorBinderSAXImpl extends UDA10DeviceDescriptorBin
                         String urlString = getCharacters();
                         if (urlString != null && !urlString.isEmpty()) {
                             // We hope it's RFC 2396 and RFC 2732 compliant
-                            getInstance().baseURL = new URL(urlString);
+                            getInstance().baseURL = URIUtil.toHttpURL(urlString);
                         }
                     } catch (Exception e) {
                         throw new SAXException("Invalid URLBase", e);
@@ -239,7 +239,12 @@ public class UDA10DeviceDescriptorBinderSAXImpl extends UDA10DeviceDescriptorBin
                     }
                     break;
                 case X_DLNACAP:
-                    getInstance().dlnaCaps = DLNACaps.valueOf(getCharacters());
+                    try {
+                        getInstance().dlnaCaps = DLNACaps.valueOf(getCharacters());
+                    } catch (InvalidValueException e) {
+                        LoggerFactory.getLogger(DeviceDescriptorBinder.class).debug("Ignoring X_DLNACAP value: {}",
+                                e.getMessage());
+                    }
                     break;
             }
         }
@@ -295,7 +300,7 @@ public class UDA10DeviceDescriptorBinderSAXImpl extends UDA10DeviceDescriptorBin
                         getInstance().depth = Integer.parseInt(getCharacters());
                     } catch (NumberFormatException e) {
                         SpecificationViolationReporter.report("Invalid icon depth '{}', using 16 as default: {}",
-                                getCharacters(), e);
+                                getCharacters(), e.getMessage());
                         getInstance().depth = 16;
                     }
                     break;

@@ -138,6 +138,16 @@ public interface Datatype<V> {
             }
         };
 
+        private static final int MAX_DESCRIPTOR_NAME_LENGTH;
+
+        static {
+            int maxLength = 0;
+            for (String name : byName.keySet()) {
+                maxLength = Math.max(maxLength, name.length());
+            }
+            MAX_DESCRIPTOR_NAME_LENGTH = maxLength;
+        }
+
         private final String descriptorName;
         private final Datatype datatype;
 
@@ -159,7 +169,11 @@ public interface Datatype<V> {
             // The UPnP spec clearly says "must be one of these values", so I'm assuming
             // they are case sensitive. But we want to work with broken devices, which of
             // course produce mixed upper/lowercase values.
-            if (descriptorName == null) {
+            //
+            // The name is text of a remote descriptor and can have any length. Only convert
+            // what can be one of our names: toLowerCase() never shortens a string, and it takes
+            // quadratic time for characters with a longer lower case form (U+0130).
+            if (descriptorName == null || descriptorName.length() > MAX_DESCRIPTOR_NAME_LENGTH) {
                 return null;
             }
             return byName.get(descriptorName.toLowerCase(Locale.ENGLISH));

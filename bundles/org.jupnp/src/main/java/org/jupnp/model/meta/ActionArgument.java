@@ -22,7 +22,6 @@ import org.jupnp.model.ModelUtil;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.types.Datatype;
-import org.jupnp.util.SpecificationViolationReporter;
 
 /**
  * Describes a single action argument, either input or output.
@@ -45,6 +44,7 @@ public class ActionArgument<S extends Service> implements Validatable {
     private final String relatedStateVariableName;
     private final Direction direction;
     private final boolean returnValue; // TODO: What is this stuff good for anyway?
+    private final int allowedValueErrorCode;
 
     // Package mutable state
     private Action<S> action;
@@ -63,11 +63,17 @@ public class ActionArgument<S extends Service> implements Validatable {
 
     public ActionArgument(String name, String[] aliases, String relatedStateVariableName, Direction direction,
             boolean returnValue) {
+        this(name, aliases, relatedStateVariableName, direction, returnValue, 0);
+    }
+
+    public ActionArgument(String name, String[] aliases, String relatedStateVariableName, Direction direction,
+            boolean returnValue, int allowedValueErrorCode) {
         this.name = name;
         this.aliases = aliases;
         this.relatedStateVariableName = relatedStateVariableName;
         this.direction = direction;
         this.returnValue = returnValue;
+        this.allowedValueErrorCode = allowedValueErrorCode;
     }
 
     public String getName() {
@@ -102,6 +108,10 @@ public class ActionArgument<S extends Service> implements Validatable {
         return returnValue;
     }
 
+    public int getAllowedValueErrorCode() {
+        return allowedValueErrorCode;
+    }
+
     public Action<S> getAction() {
         return action;
     }
@@ -122,12 +132,13 @@ public class ActionArgument<S extends Service> implements Validatable {
         List<ValidationError> errors = new ArrayList<>();
 
         if (getName() == null || getName().isEmpty()) {
-            errors.add(new ValidationError(getClass(), "name", "Argument without name of: " + getAction()));
+            // Don't repeat the action in the error of each of its arguments, name and argument count are both
+            // unbounded descriptor input; Service#validate() logs the action name next to these errors
+            errors.add(new ValidationError(getClass(), "name", "Argument without name"));
         } else if (!ModelUtil.isValidUDAName(getName())) {
-            SpecificationViolationReporter.report(getAction().getService().getDevice(), "Invalid argument name: {}",
-                    this);
+            ValidationReports.report(getAction().getService().getDevice(), "Invalid argument name: {}", this);
         } else if (getName().length() > 32) {
-            SpecificationViolationReporter.report(getAction().getService().getDevice(),
+            ValidationReports.report(getAction().getService().getDevice(),
                     "Argument name should be less than 32 characters: {}", this);
         }
 
@@ -146,7 +157,7 @@ public class ActionArgument<S extends Service> implements Validatable {
 
     public ActionArgument<S> deepCopy() {
         return new ActionArgument<>(getName(), getAliases(), getRelatedStateVariableName(), getDirection(),
-                isReturnValue());
+                isReturnValue(), getAllowedValueErrorCode());
     }
 
     @Override

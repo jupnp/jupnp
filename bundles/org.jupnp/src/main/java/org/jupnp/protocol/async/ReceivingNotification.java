@@ -116,8 +116,12 @@ public class ReceivingNotification extends ReceivingAsync<IncomingNotificationRe
             }
 
             if (getUpnpService().getRegistry().update(rdIdentity)) {
-                logger.trace("Remote device was already known: {}", udn);
-                return;
+                RemoteDevice registeredDevice = getUpnpService().getRegistry().getRemoteDevice(udn, false);
+                if (registeredDevice == null || !RetrieveRemoteDescriptors.isDescriptorRetryDue(registeredDevice)) {
+                    logger.trace("Remote device was already known: {}", udn);
+                    return;
+                }
+                logger.trace("Remote device was already known but its services have not been described: {}", udn);
             }
 
             // Unfortunately, we always have to retrieve the descriptor because at this point we

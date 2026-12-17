@@ -35,7 +35,6 @@ import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.upnp.UPnPDevice;
 import org.osgi.service.upnp.UPnPEventListener;
-import org.osgi.util.tracker.ServiceTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,6 +55,12 @@ import org.slf4j.LoggerFactory;
  * <li>Unregister the UPnPDevice with the OSGi Framework.</li>
  * <li>Close the UPnPEventListener tracker for that device.</li>
  * </ul>
+ * <p>
+ * When a device announces itself again:
+ * </p>
+ * <ul>
+ * <li>Let the UPnPEventListener tracker for that device subscribe again where a subscription was lost.</li>
+ * </ul>
  *
  * @author Bruce Green
  */
@@ -70,9 +75,9 @@ class JUPnPRegistryListener extends DefaultRegistryListener {
 
     static class UPnPDeviceBinding {
         private ServiceRegistration reference;
-        private ServiceTracker tracker;
+        private UPnPEventListenerTracker tracker;
 
-        UPnPDeviceBinding(ServiceRegistration reference, ServiceTracker tracker) {
+        UPnPDeviceBinding(ServiceRegistration reference, UPnPEventListenerTracker tracker) {
             this.reference = reference;
             this.tracker = tracker;
         }
@@ -81,7 +86,7 @@ class JUPnPRegistryListener extends DefaultRegistryListener {
             return reference;
         }
 
-        public ServiceTracker getServiceTracker() {
+        public UPnPEventListenerTracker getServiceTracker() {
             return tracker;
         }
     }
@@ -123,6 +128,18 @@ class JUPnPRegistryListener extends DefaultRegistryListener {
                 logger.error("Cannot add remote ({}).", device.getIdentity().getUdn().toString());
                 logger.error(e.getMessage());
             }
+        }
+    }
+
+    /*
+     * The device is still there: make up for subscriptions that could not be
+     * established or were lost, for example because a renewal request failed.
+     */
+    @Override
+    public void remoteDeviceUpdated(Registry registry, RemoteDevice device) {
+        UPnPDeviceBinding data = deviceBindings.get(device);
+        if (data != null) {
+            data.getServiceTracker().resubscribe();
         }
     }
 

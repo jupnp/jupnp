@@ -195,10 +195,13 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
             return null;
         }
 
-        Pattern pattern = Pattern.compile("The prefix \"(.*)\" for element"); // Windows
+        // The parser message can quote arbitrary text of the descriptor (e.g. an unsupported XML version), so only
+        // accept characters of an XML name as prefix. The match then never runs past the closing quote, which avoids
+        // excessive backtracking, and nothing but a name is added to the <root> element below.
+        Pattern pattern = Pattern.compile("The prefix \"([^\\s\"'<>&=]+)\" for element"); // Windows
         Matcher matcher = pattern.matcher(message);
         if (!matcher.find() || matcher.groupCount() != 1) {
-            pattern = Pattern.compile("undefined prefix: ([^ ]*)"); // Android
+            pattern = Pattern.compile("undefined prefix: ([^\\s\"'<>&=]+)"); // Android
             matcher = pattern.matcher(message);
             if (!matcher.find() || matcher.groupCount() != 1) {
                 return null;
@@ -219,15 +222,17 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
         String rootAttributes = matcher.group(1);
         logger.trace("Preserving existing <root> element attributes/namespace declarations: {}", matcher.group(0));
 
-        // Extract <root> body
-        pattern = Pattern.compile("<root[^>]*>(.*)</root>", Pattern.DOTALL);
-        matcher = pattern.matcher(descriptorXml);
-        if (!matcher.find() || matcher.groupCount() != 1) {
+        // Extract <root> body, it starts after the <root> start tag matched above and ends at the last </root>.
+        // Don't use a pattern like "<root[^>]*>(.*)</root>" for this: when there is no </root> it is retried from
+        // every "<root" in the descriptor, which takes quadratic time.
+        int rootBodyStart = matcher.end() + 1;
+        int rootBodyEnd = descriptorXml.lastIndexOf("</root>");
+        if (rootBodyEnd < rootBodyStart) {
             logger.trace("Could not extract body of <root> element");
             return null;
         }
 
-        String rootBody = matcher.group(1);
+        String rootBody = descriptorXml.substring(rootBodyStart, rootBodyEnd);
 
         // Add missing namespace, it only matters that it is defined, not that it is correct
         return "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>" + "<root "
@@ -295,7 +300,8 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
         if (device instanceof RemoteDevice) {
             RemoteDevice rd = (RemoteDevice) device;
             return isGroupInformationAvailable(rd)
-                    && rd.getDetails().getManufacturerDetails().getManufacturer().toLowerCase().contains("sonos")
+                    && Pattern.compile("sonos", Pattern.CASE_INSENSITIVE)
+                            .matcher(rd.getDetails().getManufacturerDetails().getManufacturer()).find()
                     && rd.getType().toString().contains("urn:smartspeaker-audio:device:SpeakerGroup")
                     && rd.getIdentity().getDescriptorURL().toString().endsWith("group_description.xml");
         }

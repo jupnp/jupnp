@@ -23,6 +23,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.FactoryConfigurationError;
 import javax.xml.parsers.ParserConfigurationException;
 
+import org.jupnp.xml.XmlParserSecurity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -34,6 +35,11 @@ import org.xml.sax.SAXException;
  * Abstract class responsible for creating new {@link Document}s either for writing or already parsed from a given input
  * stream. The class manages a pool of {@link DocumentBuilder}s internally and reuses them in different threads saving
  * CPU time from factory and builder instantiation if possible.
+ * <p>
+ * Only the {@link DocumentBuilder}s used for creating new {@link Document}s are pooled. A {@link DocumentBuilder} that
+ * has parsed a document keeps parser state which {@link DocumentBuilder#reset()} does not release, such as the symbol
+ * table with all the names it has read. Because the parsed documents are received from remote peers, they are always
+ * parsed with a new instance which is discarded afterwards.
  * <p>
  * On Android this class will not reuse {@link DocumentBuilder}s because the {@link DocumentBuilder#reset()}
  * implementation sets all internal properties to <code>false</code>
@@ -58,8 +64,7 @@ public abstract class PooledXmlProcessor {
     }
 
     protected PooledXmlProcessor(int basePoolSize) {
-        documentBuilderFactory = DocumentBuilderFactory.newInstance();
-        documentBuilderFactory.setNamespaceAware(true);
+        documentBuilderFactory = XmlParserSecurity.newDocumentBuilderFactory();
         builderPool = new ConcurrentLinkedQueue<>();
 
         try {
@@ -136,7 +141,7 @@ public abstract class PooledXmlProcessor {
 
     private Document getDocument(InputSource inputSource, ErrorHandler errorHandler)
             throws FactoryConfigurationError, ParserConfigurationException, SAXException, IOException {
-        DocumentBuilder builder = reuseDocumentBuilders ? builderPool.poll() : null;
+        DocumentBuilder builder = inputSource == null && reuseDocumentBuilders ? builderPool.poll() : null;
         if (builder == null) {
             builder = documentBuilderFactory.newDocumentBuilder();
         }
@@ -147,12 +152,15 @@ public abstract class PooledXmlProcessor {
             }
 
             if (inputSource != null) {
+                builder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
                 return builder.parse(inputSource);
             }
 
             return builder.newDocument();
         } finally {
-            returnBuilder(builder);
+            if (inputSource == null) {
+                returnBuilder(builder);
+            }
         }
     }
 
