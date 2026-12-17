@@ -10,12 +10,102 @@ Through this API you access the local UPnP stack, and either execute operations 
 
 The following diagram shows the most important interfaces of jUPnP Core:
 
-![API Overview](img/api-overview.png)
+```mermaid
+---
+config:
+  class:
+    hideEmptyMembersBox: true
+---
+classDiagram
+    direction LR
+    accTitle: The most important interfaces of jUPnP Core
+    accDescr: The UpnpService provides the ControlPoint, Router, Registry, UpnpServiceConfiguration and ProtocolFactory.
+
+    class ControlPoint {
+        search(UpnpHeader)
+        execute(ActionCallback)
+        execute(SubscriptionCallback)
+    }
+    class RegistryListener {
+        remoteDeviceDiscoveryStarted(...)
+        remoteDeviceDiscoveryFailed(...)
+        remoteDeviceAdded(...)
+        remoteDeviceUpdated(...)
+        remoteDeviceRemoved(...)
+        localDeviceAdded(...)
+        localDeviceRemoved(...)
+        beforeShutdown(...)
+        afterShutdown()
+    }
+    class Router {
+        StreamClient
+        StreamServer
+        DatagramIO
+        MulticastReceiver
+    }
+    class UpnpServiceConfiguration {
+        NetworkAddressFactory
+        DatagramProcessor
+        SOAPActionProcessor
+        GENAEventProcessor
+        DeviceDescriptorBinder
+        ServiceDescriptorBinder
+    }
+
+    UpnpService --> ControlPoint
+    UpnpService --> Registry
+    UpnpService --> ProtocolFactory
+    UpnpService --> Router
+    UpnpService --> UpnpServiceConfiguration
+    Registry --> "0..*" RegistryListener
+    Registry <-- RegistryMaintainer
+    UpnpServiceConfiguration ..> TransportConfiguration
+```
+
+The `DefaultUpnpServiceConfiguration` uses the `TransportConfiguration` of the HTTP transport in your application to create the `StreamClient` and `StreamServer`, see [Configuring network transports](advanced.md#configuring-network-transports).
 
 You'll be calling these interfaces to work with UPnP devices and interact with UPnP services.
 jUPnP provides a fine-grained meta-model representing these artifacts:
 
-![Metamodel Overview](img/metamodel-overview.png)
+```mermaid
+---
+config:
+  class:
+    hideEmptyMembersBox: true
+---
+classDiagram
+    direction LR
+    accTitle: The metamodel of jUPnP Core
+    accDescr: A Device has an identity, details, a type, icons, embedded devices and services. A Service has a type, an identifier, actions and state variables. Devices and services are either remote or local.
+
+    class Device {
+        DeviceType type
+        Icon[] icons
+        Device[] embeddedDevices
+    }
+    class DeviceDetails {
+        ManufacturerDetails manufacturerDetails
+        ModelDetails modelDetails
+    }
+    class Service {
+        ServiceType serviceType
+        ServiceId serviceId
+        Action[] actions
+        StateVariable[] stateVariables
+    }
+    class LocalService {
+        ServiceManager manager
+    }
+
+    Device <|-- RemoteDevice
+    Device <|-- LocalDevice
+    Device --> DeviceIdentity
+    Device --> DeviceDetails
+    Device --> "0..*" Service
+    DeviceIdentity <|-- RemoteDeviceIdentity
+    Service <|-- RemoteService
+    Service <|-- LocalService
+```
 
 In this chapter we'll walk through the API and metamodel in more detail, starting with the `UpnpService`.
 
@@ -33,34 +123,27 @@ public interface UpnpService {
     public ControlPoint getControlPoint();
     public Registry getRegistry();
 
+    public void startup();
     public void shutdown();
 
 }
 ```
 
-An instance of `UpnpService` represents a running UPnP stack, including all network listeners, background maintenance threads, and so on.
-jUPnP Core bundles a default implementation which you can simply instantiate as follows:
+An instance of `UpnpService` represents a UPnP stack, including all network listeners, background maintenance threads, and so on.
+jUPnP Core bundles a default implementation which you can instantiate and start as follows:
 
 ```java
-UpnpService upnpService = new UpnpServiceImpl();
+UpnpService upnpService = new UpnpServiceImpl(new DefaultUpnpServiceConfiguration());
+upnpService.startup();
 ```
 
-With this implementation, the local UPnP stack is ready immediately, it listens on the network for UPnP messages.
+After calling `startup()`, the local UPnP stack listens on the network for UPnP messages.
+The `ControlPoint`, `Registry`, `Router` and `ProtocolFactory` are created by this method, the getters return `null` before it was called.
 You should call the `shutdown()` method when you no longer need the UPnP stack.
 The bundled implementation will then cut all connections with remote event listeners and also notify all other UPnP participants on the network that your local services are no longer available.
 If you do not shutdown your UPnP stack, remote control points might think that your services are still available until your earlier announcements expire.
 
-The bundled implementation offers two additional constructors:
-
-```java
-UpnpService upnpService = new UpnpServiceImpl(RegistryListener... registryListeners);
-```
-
-This constructor accepts your custom `RegistryListener` instances, which will be activated immediately even before the UPnP stack listens on any network interface.
-This means that you can be notified of *all* incoming device and service registrations as soon as the network stack is ready.
-Note that this is rarely useful, you'd typically send search requests after the stack is up and running anyway - after adding listeners to the registry.
-
-The second constructor supports customization of the UPnP stack configuration:
+You can customize the configuration of the UPnP stack:
 
 ```java
 UpnpService upnpService = new UpnpServiceImpl(new DefaultUpnpServiceConfiguration(8081));
@@ -69,7 +152,7 @@ UpnpService upnpService = new UpnpServiceImpl(new DefaultUpnpServiceConfiguratio
 This example configuration will change the TCP listening port of the UPnP stack to `8081`, the default being an ephemeral (system-selected free) port.
 The `UpnpServiceConfiguration` is also an interface, in the example above you can see how the bundled default implementation is instantiated.
 
-The following section explain the methods of the `UpnpService` interface and what they return in more detail.
+The following sections explain the methods of the `UpnpService` interface and what they return in more detail.
 
 ### Customizing configuration settings
         
@@ -99,16 +182,23 @@ public interface UpnpServiceConfiguration {
     // EXECUTORS
     public Executor getMulticastReceiverExecutor();
     public Executor getDatagramIOExecutor();
-    public Executor getStreamServerExecutor();
+    public ExecutorService getStreamServerExecutorService();
     public Executor getAsyncProtocolExecutor();
-    public Executor getSyncProtocolExecutor();
+    public ExecutorService getSyncProtocolExecutorService();
+    public Executor getEventDeliveryExecutor();
+    public ScheduledExecutorService getSearchResponseScheduler();
     public Executor getRegistryMaintainerExecutor();
     public Executor getRegistryListenerExecutor();
+    public Executor getRemoteListenerExecutor();
 
     // REGISTRY
     public Namespace getNamespace();
     public int getRegistryMaintenanceIntervalMillis();
+    public int getRemoteDeviceMaxCount();
+    public long getRemoteDescriptorsMaxSize();
+    public int getLocalSubscriptionMaxCount();
     ...
+}
 ```
         
 This is quite an extensive SPI but you typically won't implement it from scratch.
@@ -120,7 +210,7 @@ The configuration settings reflect the internal structure of jUPnP Core:
     <dt>Network</dt>
     <dd>
         The `NetworkAddressFactory` provides the network interfaces, ports, and multicast settings which are used by the UPnP stack.
-        At the time of writing, the following interfaces and IP addresses are ignored by the default configuration: any IPv6 interfaces and addresses, interfaces whose name is "vmnet*", "vnic*", "*virtual*", or "ppp*", and the local loopback.
+        At the time of writing, the following interfaces and IP addresses are ignored by the default configuration: any IPv6 interfaces and addresses, interfaces whose name is "vmnet*", "vnic*", "vboxnet*", "*virtual*", or "ppp*", point-to-point interfaces, and the local loopback.
         Otherwise, all interfaces and their TCP/IP addresses are used and bound.
 
         You can set the system property `org.jupnp.network.useInterfaces` to provide a comma-separated list of network interfaces you'd like to bind exclusively.
@@ -128,21 +218,16 @@ The configuration settings reflect the internal structure of jUPnP Core:
 
         Furthermore, the configuration produces the network-level message receivers and senders, that is, the implementations used by the network `Router`.
 
-        Stream messages are TCP/HTTP requests and responses, the default configuration will use the Sun JDK 6.0 webserver to listen for HTTP requests, and it sends HTTP requests with the standard JDK `HttpURLConnection`.
-        This means there are by default no additional dependencies on any HTTP server/library by jUPnP Core.
-        However, if you are trying to use jUPnP Core in a runtime container such as Tomcat, JBoss AS, or Glassfish, you might run into an error on startup.
-        The error tells you that jUPnP couldn't use the Java JDK's `HTTPURLConnection` for HTTP client operations.
-        This is an old and badly designed part of the JDK: Only "one application" in the whole JVM can configure URL connections.
-        If your container is already using the `HTTPURLConnection`, you have to switch jUPnP to an alternative HTTP client.
-        See [Configuring network transports](advanced.md#configuring-network-transports) for other available options and how to change various network-related settings.
+        Stream messages are TCP/HTTP requests and responses.
+        jUPnP Core does not contain an HTTP client or server, the default configuration uses the transport that you added to your application.
+        See [Configuring network transports](advanced.md#configuring-network-transports) for the available transports and how to change various network-related settings.
 
-        UDP unicast and multicast datagrams are received, parsed, and send by a custom implementation bundled with jUPnP Core that does not require any particular Sun JDK classes, they should work an all platforms and in any environment.
+        UDP unicast and multicast datagrams are received, parsed, and sent by a custom implementation bundled with jUPnP Core that should work on all platforms and in any environment.
     </dd>
     <dt>Processors</dt>
     <dd>
         The payload of SSDP datagrams is handled by a default processor, you rarely have to customize it.
-        SOAP action and GENA event messages are also handled by configurable processors, you can provide alternative implementations if necessary, see [Switching XML processors](advanced.md#switching-xml-processors).
-        For best interoperability with other (broken) UPnP stacks, consider switching from the strictly specification-compliant default SOAP and GENA processors to the more lenient alternatives.
+        SOAP action and GENA event messages are also handled by configurable processors, you can provide your own implementations if necessary, see [Customizing XML processors](advanced.md#customizing-xml-processors).
     </dd>
     <dt>Descriptors</dt>
     <dd>
@@ -152,18 +237,19 @@ The configuration settings reflect the internal structure of jUPnP Core:
     <dt>Executors</dt>
     <dd>
         The jUPnP UPnP stack is multi-threaded, thread creation and execution is handled through `java.util.concurrent` executors.
-        The default configuration uses a pool of threads with a maximum size of 64 concurrently running threads, which should suffice for even very large installations.
+        The default configuration uses a pool with a maximum size of 200 concurrently running threads for processing messages and notifying listeners, which should suffice for even very large installations.
+        Separate executors are used for receiving messages, sending HTTP requests, and delivering events.
         Executors can be configured fine-grained, for network message handling, actual UPnP protocol execution (handling discovery, control, and event procedures), and local registry maintenance and listener callback execution.
         Most likely you will not have to customize any of these settings.
     </dd>
     <dt>Registry</dt>
     <dd>
         Your local device and service XML descriptors and icons can be served with a given `Namespace`, defining how the URL paths of local resources is constructed.
-        You can also configure how frequently jUPnP will check its `Registry` for outdated devices and expired GENA subscriptions.
+        You can also configure how frequently jUPnP will check its `Registry` for outdated devices and expired GENA subscriptions, and the maximum number of remote devices and subscriptions it will hold.
     </dd>
 </dl>
 
-There are various other, rarely needed, configuration options available for customizing jUPnP's behavior, see the Javadoc of `UpnpConfiguration`.
+There are various other, rarely needed, configuration options available for customizing jUPnP's behavior, see the Javadoc of `UpnpServiceConfiguration`.
 
 ### The protocol factory
 
@@ -178,9 +264,9 @@ public interface ProtocolFactory {
 
     public SendingNotificationAlive createSendingNotificationAlive(LocalDevice ld);
     public SendingNotificationByebye createSendingNotificationByebye(LocalDevice ld);
-    public SendingSearch createSendingSearch(UpnpHeader searchTarget);
+    public SendingSearch createSendingSearch(UpnpHeader searchTarget, int mxSeconds);
     public SendingAction createSendingAction(ActionInvocation invocation, URL url);
-    public SendingSubscribe createSendingSubscribe(RemoteGENASubscription s);
+    public SendingSubscribe createSendingSubscribe(RemoteGENASubscription s) throws ProtocolCreationException;
     public SendingRenewal createSendingRenewal(RemoteGENASubscription s);
     public SendingUnsubscribe createSendingUnsubscribe(RemoteGENASubscription s);
     public SendingEvent createSendingEvent(LocalGENASubscription s);
@@ -194,7 +280,7 @@ The first two methods are called by the networking code when a message arrives, 
 The default protocol factory implementation will then pick the appropriate receiving protocol implementation to handle the incoming message.
 
 The local registry of local services known to the UPnP stack naturally also sends messages, such as ALIVE and BYEBYE notifications.
-Also, if you write a UPnP control point, various search, control, and eventing messages are send by the local UPnP stack.
+Also, if you write a UPnP control point, various search, control, and eventing messages are sent by the local UPnP stack.
 The protocol factory decouples the message sender (registry, control point) from the actual creation, preparation, and transmission of the messages.
 
 Transmission and reception of messages at the lowest-level is the job of the network `Router`.
@@ -206,14 +292,18 @@ The reception and sending of messages, that is, all message transport, is encaps
 ```java
 public interface Router {
 
+    public boolean enable() throws RouterException;
+    public boolean disable() throws RouterException;
+    public boolean isEnabled() throws RouterException;
+
     public void received(IncomingDatagramMessage msg);
     public void received(UpnpStream stream);
 
-    public void send(OutgoingDatagramMessage msg);
-    public StreamResponseMessage send(StreamRequestMessage msg);
+    public void send(OutgoingDatagramMessage msg) throws RouterException;
+    public StreamResponseMessage send(StreamRequestMessage msg) throws RouterException;
 
-    public void broadcast(byte[] bytes);
-
+    public void broadcast(byte[] bytes) throws RouterException;
+    ...
 }
 ```
         
@@ -233,10 +323,14 @@ An instance is available with `getControlPoint()` on the `UpnpService`.
 ```java
 public interface ControlPoint {
 
+    public void search();
     public void search(UpnpHeader searchType);
-    public void execute(ActionCallback callback);
-    public void execute(SubscriptionCallback callback);
+    public void search(int mxSeconds);
+    public void search(UpnpHeader searchType, int mxSeconds);
 
+    public Future execute(ActionCallback callback);
+    public void execute(SubscriptionCallback callback);
+    ...
 }
 ```
 
@@ -268,6 +362,7 @@ upnpService.getControlPoint().search(new STAllHeader());
  
 Notification messages will be received by your control point and you can listen to the `Registry` and inspect the found devices and their services.
 (By the way, if you call `search()` without any argument, that's the same.)
+The optional `mxSeconds` argument is the maximum time devices may wait before they respond.
  
 On the other hand, when you already know the unique device name (UDN) of the device you are searching for,
 maybe because your control point remembered it while it was turned off,
@@ -475,7 +570,7 @@ See the Javadoc of these methods for more details.
 
 Every event message from the service will be passed to the `eventReceived()` method, and every message will carry a sequence number.
 You can access the changed state variable values in this method, note that only state variables which changed are included in the event messages.
-A special event message called the "initial event" will be send by the service once, when you subscribe.
+A special event message called the "initial event" will be sent by the service once, when you subscribe.
 This message contains values for *all* evented state variables of the service; you'll receive an initial snapshot of the state of the service at subscription time.
 
 Whenever the receiving UPnP stack detects an event message that is out of sequence, e.g. because some messages were lost during transport, the `eventsMissed()` method will be called before you receive the event.
@@ -559,6 +654,10 @@ public interface RegistryListener {
     void localDeviceAdded(Registry registry, LocalDevice device);
 
     void localDeviceRemoved(Registry registry, LocalDevice device);
+
+    void beforeShutdown(Registry registry);
+
+    void afterShutdown();
 }
 ```
 
@@ -620,6 +719,12 @@ public static class MyListener extends DefaultRegistryListener {
 }
 ```
 
-The device metadata of the parameter to `remoteDeviceAdded()` is fully hydrated, all of its services, actions, and state variables are available.
+The device metadata of the parameter to `remoteDeviceAdded()` is hydrated, the actions and state variables of its services are available.
 You can continue with this metadata, writing action invocations and event monitoring callbacks.
+
+If jUPnP was not able to retrieve or parse the descriptors of some services, the device is added without these services.
+jUPnP tries again when the device announces itself later.
+If that succeeds, `remoteDeviceRemoved()` is called for the incomplete device, followed by `remoteDeviceAdded()` for the complete one.
+Use the services of the new device from then on.
+
 You also might want to react accordingly when the device disappears from the network.

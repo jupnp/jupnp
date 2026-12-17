@@ -43,7 +43,7 @@ public class SwitchPower {
 }
 ```
 
-This class depends on the `org.jupnp.annotation` package at compile-time.
+This class depends on the `org.jupnp.binding.annotations` package at compile-time.
 The metadata encoded in these source annotations is preserved in the bytecode and jUPnP will read it at runtime when you [bind the service](binary-light.md#binding-a-upnp-device) ("binding" is just a fancy word for reading and writing metadata).
 You can load and execute this class without accessing the annotations, in any environment and without having the jUPnP libraries on your classpath.
 This is a compile-time dependency only.
@@ -218,7 +218,7 @@ The following section explains how you can propagate state changes from within y
 ## Providing events on service state changes
 
 The standard mechanism in the JDK for eventing is the `PropertyChangeListener` reacting on a `PropertyChangeEvent`.
-jUPnP utilizes this API for service eventing, thus avoiding a dependency between your service code and proprietary APIs.
+jUPnP utilizes a copy of this API for service eventing.
 
 Consider the following modification of the original [SwitchPower:1](binary-light.md#the-switchpower-service-implementation) implementation:
 
@@ -277,7 +277,9 @@ public class SwitchPowerWithPropertyChangeSupport {
 }
 ```
 
-The only additional dependency is on `java.beans.PropertyChangeSupport`.
+The only additional dependency is on `org.jupnp.internal.compat.java.beans.PropertyChangeSupport`.
+This class replaces `java.beans.PropertyChangeSupport`, so that jUPnP does not depend on the desktop classes of the JDK.
+jUPnP ignores a getter method that returns the class of the JDK, and does not send any events then.
 jUPnP detects the `getPropertyChangeSupport()` method of your service class and automatically binds the service management on it.
 You will have to have this method for eventing to work with jUPnP.
 You can create the `PropertyChangeSupport` instance in your service's constructor or any other way, the only thing jUPnP is interested in are property change events with the "property" name of a UPnP state variable.
@@ -292,7 +294,7 @@ Also note that `firePropertyChange("Target", null, null)` would have no effect, 
 Most of the time a JavaBean property name is *not* the same as UPnP state variable name.
 For example, the JavaBean `status` property name is lowercase, while the UPnP state variable name is uppercase `Status`.
 The jUPnP eventing system ignores any property change event that doesn't exactly name a service state variable.
-This allows you to use JavaBean eventing independently from UPnP eventing, e.g. for GUI binding (Swing components also use the JavaBean eventing system).
+This allows you to use property change events with other names for the internal events of your application.
 
 Let's assume for the sake of the next example that `Target` actually is also evented, like `Status`.
 If several evented state variables change in your service, but you don't want to trigger individual change events for each variable, you can combine them in a single event as a comma-separated list of state variable names:
@@ -442,7 +444,7 @@ public class MyServiceWithEnum {
 }
 ```
 
-jUPnP will automatically assume that the datatype is a UPnP string if the field (or getter) or getter Java type is an enum.
+jUPnP will automatically assume that the datatype is a UPnP string if the Java type of the field or getter is an enum.
 Furthermore, an `<allowedValueList>` will be created in your service descriptor XML, so control points know that this state variable has in fact a defined set of possible values.
 
 ## Restricting allowed state variable values
@@ -510,7 +512,7 @@ public static class MyAllowedValueProvider implements AllowedValueRangeProvider 
 }
 ```
 
-Then, instead of specifying a static list of string values in your state variable declaration, name the provider class:
+Then, instead of specifying a static range in your state variable declaration, name the provider class:
 
 ```java
 @UpnpStateVariable(allowedValueRangeProvider = MyAllowedValueProvider.class)
@@ -531,7 +533,7 @@ When a control point invokes an action, jUPnP checks every input argument agains
 A request that fails this check is answered with the UPnP error `601` ("Argument Value Out of Range") and your action method is not called.
 
 :::note
-Earlier versions of jUPnP passed such values on to the action method.
+jUPnP 3.x passed such values on to the action method, see [Migrating from 3.x to 4.x](migration.md#validation-of-action-arguments).
 A value that your action method used to reject itself, for example with error `600`, is now rejected with `601` before the method runs.
 :::
 

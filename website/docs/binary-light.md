@@ -6,7 +6,7 @@ sidebar_position: 3
 
 The most basic UPnP service imaginable is the *binary light*.
 This device has one service, the power switch, turning the light on and off.
-In fact, the *SwitchPower:1* service and the *BinaryLight:1* device are standardized templates you can download [here](https://openconnectivity.org/index.php?s=binarylight+switchpower).
+In fact, the *SwitchPower:1* service and the *BinaryLight:1* device are standardized templates you can download [here](https://openconnectivity.org/developer/specifications/upnp-resources/upnp/lighting-controls-v-1-0/).
 
 In the following sections we'll implement this UPnP service and device with the jUPnP Core library as a simple Java console application.
 
@@ -125,14 +125,64 @@ The `DefaultServiceManager` will instantiate the given `SwitchPower` class when 
 The manager will hold on to the instance and always re-use it as long as the service is registered with the UPnP stack.
 In other words, the service manager is the factory that instantiates your actual implementation of a UPnP service.
 
-Also note that `LocalDevice` is the interface that represents a UPnP device which is "local" to the running UPnP stack on the host.
+Also note that `LocalDevice` is the class that represents a UPnP device which is "local" to the running UPnP stack on the host.
 Any device that has been discovered through the network will be a `RemoteDevice` with `RemoteService`'s, you typically do not instantiate these directly.
 
-A `ValidationException` will be thrown when the device graph you instantiated was invaild, you can call `getErrors()` on the exception to find out which property value of which class failed an integrity rule.
+A `ValidationException` will be thrown when the device graph you instantiated was invalid, you can call `getErrors()` on the exception to find out which property value of which class failed an integrity rule.
 The local service annotation binder will provide a `LocalServiceBindingException` if something is wrong with your annotation metadata on your service implementation class.
-An `IOException` can only by thrown by this particular `Icon` constructor, when it reads the resource file.
+An `IOException` can only be thrown by this particular `Icon` constructor, when it reads the resource file.
 
-<xi:include href="server.xhtml"/>
+## Running the server
+
+The server starts a UPnP stack and registers the device with it.
+Add the `createDevice()` method of the previous section to this class:
+
+```java
+package example.binarylight;
+
+import java.io.IOException;
+
+import org.jupnp.DefaultUpnpServiceConfiguration;
+import org.jupnp.UpnpService;
+import org.jupnp.UpnpServiceImpl;
+import org.jupnp.binding.LocalServiceBindingException;
+import org.jupnp.binding.annotations.AnnotationLocalServiceBinder;
+import org.jupnp.model.DefaultServiceManager;
+import org.jupnp.model.ValidationException;
+import org.jupnp.model.meta.*;
+import org.jupnp.model.types.*;
+
+public class BinaryLightServer implements Runnable {
+
+    public static void main(String[] args) {
+        // Start a user thread that runs the UPnP stack
+        Thread serverThread = new Thread(new BinaryLightServer());
+        serverThread.setDaemon(false);
+        serverThread.start();
+    }
+
+    @Override
+    public void run() {
+        try {
+            UpnpService upnpService = new UpnpServiceImpl(new DefaultUpnpServiceConfiguration());
+            upnpService.startup();
+
+            // Tell other UPnP participants that the device is gone when the application is stopped
+            Runtime.getRuntime().addShutdownHook(new Thread(upnpService::shutdown));
+
+            // Add the bound local device to the registry
+            upnpService.getRegistry().addDevice(createDevice());
+        } catch (Exception e) {
+            System.err.println("Exception occurred: " + e);
+            System.exit(1);
+        }
+    }
+}
+```
+
+The `startup()` method starts the UPnP stack, the `Registry` and the `ControlPoint` are not available before it was called.
+When the device is added to the `Registry`, jUPnP announces it on the network and repeats this regularly.
+The threads of the UPnP stack keep the application running until you stop it.
 
 ## Creating a control point
 
@@ -141,6 +191,7 @@ The client application has the same basic scaffolding as the server, it also use
 ```java
 package example.binarylight;
 
+import org.jupnp.DefaultUpnpServiceConfiguration;
 import org.jupnp.UpnpService;
 import org.jupnp.UpnpServiceImpl;
 import org.jupnp.controlpoint.*;
@@ -163,7 +214,8 @@ public class BinaryLightClient implements Runnable {
     @Override
     public void run() {
         try {
-            UpnpService upnpService = new UpnpServiceImpl();
+            UpnpService upnpService = new UpnpServiceImpl(new DefaultUpnpServiceConfiguration());
+            upnpService.startup();
 
             // Add a listener for device registration events
             upnpService.getRegistry().addListener(createRegistryListener(upnpService));
@@ -223,7 +275,7 @@ RegistryListener createRegistryListener(final UpnpService upnpService) {
 
 If a service becomes available we immediately execute an action on that service.
 When a `SwitchPower` device disappears from the network a log message is printed.
-Remember that this is a very trivial control point, it executes a single a fire-and-forget operation when a service becomes available:
+Remember that this is a very trivial control point, it executes a single fire-and-forget operation when a service becomes available:
 
 ```java
 void executeAction(UpnpService upnpService, Service switchPowerService) {
@@ -269,29 +321,32 @@ There are many reasons why an action execution might fail, read the API document
 
 ## Starting the application
 
-Compile the binary light demo application:
+Copy the JARs of jUPnP, one transport, an SLF4J provider, and their dependencies to a `lib` directory, see [Getting Started](getting-started.md).
+Then compile the binary light demo application:
 
 ```shell
-$ javac -cp /path/to/jupnp-core.jar \
+$ javac -cp "lib/*" \
         -d classes/ \
         src/example/binarylight/BinaryLightServer.java \
         src/example/binarylight/BinaryLightClient.java \
         src/example/binarylight/SwitchPower.java
 ```
 
-Don't forget to copy your `icon.png` file into the `classes` output directory as well, into the right package from which it is loaded as a reasource (the `example.binarylight` package if you followed the previous sections verbatim).
+Don't forget to copy your `icon.png` file into the `classes` output directory as well, into the right package from which it is loaded as a resource (the `example.binarylight` package if you followed the previous sections verbatim).
 
 You can start the server or client first, which one doesn't matter as they will discover each other automatically:
-        
+
 ```shell
-$ java -cp /path/to/jupnp-core.jar:classes/ \
-        example.binaryLight.BinaryLightServer
+$ java -cp "lib/*:classes/" \
+        example.binarylight.BinaryLightServer
 ```
 
 ```shell
-$ java -cp /path/to/jupnp-core.jar:classes/ \
-        example.binaryLight.BinaryLightClient
+$ java -cp "lib/*:classes/" \
+        example.binarylight.BinaryLightClient
 ```
+
+On Windows, use `;` instead of `:` to separate class path entries.
 
 You should see discovery and action execution messages on each console.
 You can stop and restart the applications individually (press CTRL+C on the console).
@@ -300,41 +355,42 @@ You can stop and restart the applications individually (press CTRL+C on the cons
 
 Although the binary light is a very simple example, you might run into problems.
 jUPnP Core helps you resolve most problems with extensive logging.
-Internally, jUPnP Core uses now SLF4J API logging instead of `java.util.logging`.
-
-SLF4J can be configured according your preferences.
+jUPnP uses the [SLF4J](https://www.slf4j.org/) API for logging.
+Add the SLF4J provider of your choice to your application and configure it according to your preferences.
 
 Next you want to configure logging levels for different logging categories.
-jUPnP Core will output some INFO level messages on startup and shutdown, but is otherwise silent during runtime unless a problem occurs - it will then log messages at WARNING or ERROR level.
+jUPnP Core will output some INFO level messages on startup and shutdown, but is otherwise silent during runtime unless a problem occurs - it will then log messages at WARN or ERROR level.
 
 For debugging, usually more detailed logging levels for various log categories are required.
-The logging categories in jUPnP Core are package names, e.g the root logger is available under the name `org.jupnp`.
+The logging categories in jUPnP Core are the names of classes and interfaces, so you can use `org.jupnp` to configure all of them.
 The following tables show typically used categories and the recommended level for debugging:
 
-| Network/Transport                                                                                                                                      |                                            |
-|--------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------|
-| `org.jupnp.transport.spi.DatagramIO` (TRACE) <br/> `org.jupnp.transport.spi.MulticastReceiver` (TRACE)                                                 | UDP communication                          |
-| `org.jupnp.transport.spi.DatagramProcessor` <br/> (TRACE)                                                                                              | UDP datagram processing and content        |
-| `org.jupnp.transport.spi.UpnpStream` (TRACE) <br/> `org.jupnp.transport.spi.StreamServer` (TRACE) <br/> `org.jupnp.transport.spi.StreamClient` (TRACE) | TCP communication                          |
-| `org.jupnp.transport.spi.SOAPActionProcessor` (TRACE)                                                                                                  | SOAP action message processing and content |
-| `org.jupnp.transport.spi.GENAEventProcessor` (TRACE)                                                                                                   | GENA event message processing and content  |
-| `org.jupnp.transport.impl.HttpHeaderConverter` (TRACE)                                                                                                 | HTTP header processing                     |
+| Network/Transport                                                                                           |                                            |
+|-------------------------------------------------------------------------------------------------------------|--------------------------------------------|
+| `org.jupnp.transport.impl.DatagramIOImpl` (TRACE) <br/> `org.jupnp.transport.spi.MulticastReceiver` (TRACE) | UDP communication                          |
+| `org.jupnp.transport.spi.DatagramProcessor` (TRACE)                                                         | UDP datagram processing and content        |
+| `org.jupnp.transport.spi.UpnpStream` (TRACE) <br/> `org.jupnp.transport.spi.StreamClient` (TRACE)           | TCP communication                          |
+| `org.jupnp.transport.jetty9` (TRACE) <br/> `org.jupnp.transport.javax.servlet` (TRACE)                      | Jetty 9.4 transport                        |
+| `org.jupnp.transport.jetty12` (TRACE)                                                                       | Jetty 12 transport                         |
+| `org.jupnp.transport.spi.SOAPActionProcessor` (TRACE)                                                       | SOAP action message processing and content |
+| `org.jupnp.transport.spi.GENAEventProcessor` (TRACE)                                                        | GENA event message processing and content  |
+| `org.jupnp.model.message` (TRACE)                                                                           | HTTP header processing                     |
 
 | UPnP Protocol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |                                       |
 |--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------|
 | `org.jupnp.protocol.ProtocolFactory` (TRACE) <br/> `org.jupnp.protocol.async` (TRACE)                                                                                                                                                                                                                                                                                                                                                                                                            | Discovery (Notification &amp; Search) |
-| `org.jupnp.protocol.ProtocolFactory` (TRACE) <br/> `org.jupnp.protocol.RetrieveRemoteDescriptors` (TRACE) <br/> `org.jupnp.protocol.sync.ReceivingRetrieval` (TRACE) <br/> `org.jupnp.binding.xml.DeviceDescriptorBinder` (TRACE) <br/> `org.jupnp.binding.xml.ServiceDescriptorBinder` (TRACE)                                                                                                                                                                                                  | Description                           |
+| `org.jupnp.protocol.ProtocolFactory` (TRACE) <br/> `org.jupnp.protocol.RetrieveRemoteDescriptors` (TRACE) <br/> `org.jupnp.protocol.sync.ReceivingRetrieval` (TRACE) <br/> `org.jupnp.binding.xml` (TRACE)                                                                                                                                                                                                                                                                                       | Description                           |
 | `org.jupnp.protocol.ProtocolFactory` (TRACE) <br/> `org.jupnp.protocol.sync.ReceivingAction` (TRACE) <br/> `org.jupnp.protocol.sync.SendingAction` (TRACE)                                                                                                                                                                                                                                                                                                                                       | Control                               |
 | `org.jupnp.model.gena` (TRACE) <br/> `org.jupnp.protocol.ProtocolFactory` (TRACE) <br/> `org.jupnp.protocol.sync.ReceivingEvent` (TRACE) <br/> `org.jupnp.protocol.sync.ReceivingSubscribe` (TRACE) <br/> `org.jupnp.protocol.sync.ReceivingUnsubscribe` (TRACE) <br/> `org.jupnp.protocol.sync.SendingEvent` (TRACE) <br/> `org.jupnp.protocol.sync.SendingSubscribe` (TRACE) <br/> `org.jupnp.protocol.sync.SendingUnsubscribe` (TRACE) <br/> `org.jupnp.protocol.sync.SendingRenewal` (TRACE) | GENA                                  |
 
-| Core                                                                                                                                                                                                                               |                                        |
-|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
-| `org.jupnp.transport.Router` (TRACE) <br/>                                                                                                                                                                                         |              Message Router            |
-| `org.jupnp.registry.Registry` (TRACE) <br/> `org.jupnp.registry.LocalItems` (TRACE) <br/> `org.jupnp.registry.RemoteItems` (TRACE) <br/>                                                                                           | Registry                               |
-| `org.jupnp.binding.annotations` (TRACE) <br/> `org.jupnp.model.meta.LocalService` (TRACE) <br/> `org.jupnp.model.action` (TRACE) <br/> `org.jupnp.model.state` (TRACE) <br/> `org.jupnp.model.DefaultServiceManager` (TRACE) <br/> | Local service binding &amp; invocation |
-| `org.jupnp.controlpoint` (TRACE) <br/>                                                                                                                                                                                             | Control Point interaction              |
+| Core                                                                                                                                                                      |                                        |
+|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
+| `org.jupnp.transport.Router` (TRACE)                                                                                                                                      | Message Router                         |
+| `org.jupnp.registry` (TRACE)                                                                                                                                              | Registry                               |
+| `org.jupnp.binding.annotations` (TRACE) <br/> `org.jupnp.model.meta` (TRACE) <br/> `org.jupnp.model.action` (TRACE) <br/> `org.jupnp.model.DefaultServiceManager` (TRACE) | Local service binding &amp; invocation |
+| `org.jupnp.controlpoint` (TRACE)                                                                                                                                          | Control Point interaction              |
 
-One way to configure SLF4J is to use logback with a config file.
+One way to configure logging is to use [Logback](https://logback.qos.ch/) as the SLF4J provider, with a config file.
 For example, create the following file as `logback.xml`:
 
 ```xml
@@ -352,8 +408,6 @@ For example, create the following file as `logback.xml`:
 	<!--  Extra settings for various categories -->
 	<logger name="org.jupnp.protocol" level="TRACE" />
 	<logger name="org.jupnp.registry.Registry" level="TRACE" />
-	<logger name="org.jupnp.registry.LocalItems" level="TRACE" />
-	<logger name="org.jupnp.registry.RemoteItems" level="TRACE" />
 
 	<!--  Extra settings to see on-the-wire traffic -->
 	<logger name="org.jupnp.transport.spi.DatagramProcessor" level="TRACE" />
@@ -370,9 +424,9 @@ For example, create the following file as `logback.xml`:
 You can now start your application with a system property that names your logging configuration:
 
 ```shell
-$ java -cp /path/to/jupnp-core.jar:classes/ \
+$ java -cp "lib/*:classes/" \
         -Dlogback.configurationFile=/path/to/logback.xml \
-        example.binaryLight.BinaryLightServer
+        example.binarylight.BinaryLightServer
 ```
 
 You should see the desired log messages printed on `System.out`.
