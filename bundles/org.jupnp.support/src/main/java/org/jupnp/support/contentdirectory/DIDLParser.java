@@ -22,9 +22,9 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.URI;
 
-import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.OutputKeys;
 import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
@@ -43,6 +43,7 @@ import org.jupnp.support.model.StorageMedium;
 import org.jupnp.support.model.WriteStatus;
 import org.jupnp.support.model.container.Container;
 import org.jupnp.support.model.item.Item;
+import org.jupnp.transport.impl.PooledXmlProcessor;
 import org.jupnp.util.io.IO;
 import org.jupnp.xml.SAXParser;
 import org.slf4j.Logger;
@@ -95,6 +96,33 @@ public class DIDLParser extends SAXParser {
     private int invalidWriteStatusValues;
 
     public static final String UNKNOWN_TITLE = "Unknown Title";
+
+    /**
+     * Shares the XML factories between all parsers, because looking them up is expensive. They are created when content
+     * is generated for the first time.
+     */
+    private static final class XMLGenerator extends PooledXmlProcessor {
+
+        static final XMLGenerator INSTANCE = new XMLGenerator();
+
+        private final TransformerFactory transformerFactory = TransformerFactory.newInstance();
+
+        private XMLGenerator() {
+            super(0);
+        }
+
+        Document createDocument() throws Exception {
+            return newDocument();
+        }
+
+        // Transformers are not reused, because they keep a reference to their last output
+        Transformer createTransformer() throws TransformerConfigurationException {
+            // The factory is not guaranteed to be thread-safe
+            synchronized (transformerFactory) {
+                return transformerFactory.newTransformer();
+            }
+        }
+    }
 
     /**
      * Uses the current thread's context classloader to read and unmarshall the given resource.
@@ -347,15 +375,8 @@ public class DIDLParser extends SAXParser {
         return documentToString(buildDOM(content, nestedItems), true);
     }
 
-    // TODO: Yes, this only runs on Android 2.2
-
     protected String documentToString(Document document, boolean omitProlog) throws Exception {
-        TransformerFactory transFactory = TransformerFactory.newInstance();
-
-        // Indentation not supported on Android 2.2
-        // transFactory.setAttribute("indent-number", 4);
-
-        Transformer transformer = transFactory.newTransformer();
+        Transformer transformer = XMLGenerator.INSTANCE.createTransformer();
 
         if (omitProlog) {
             // TODO: UPNP VIOLATION: Terratec Noxon Webradio fails when DIDL content has a prolog
@@ -365,9 +386,6 @@ public class DIDLParser extends SAXParser {
             transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
         }
 
-        // Again, Android 2.2 fails hard if you try this.
-        // transformer.setOutputProperty(OutputKeys.INDENT, "yes");
-
         StringWriter out = new StringWriter();
         transformer.transform(new DOMSource(document), new StreamResult(out));
         return out.toString();
@@ -375,10 +393,7 @@ public class DIDLParser extends SAXParser {
 
     protected Document buildDOM(DIDLContent content, boolean nestedItems) throws Exception {
 
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        factory.setNamespaceAware(true);
-
-        Document d = factory.newDocumentBuilder().newDocument();
+        Document d = XMLGenerator.INSTANCE.createDocument();
 
         generateRoot(content, d, nestedItems);
 
