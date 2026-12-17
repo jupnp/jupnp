@@ -27,6 +27,9 @@
 }
 
 # String-convertible types that are declared by the services are created with their String constructor.
+-keepclassmembers class org.jupnp.support.model.ProtocolInfo {
+    public <init>(java.lang.String);
+}
 -keepclassmembers class org.jupnp.support.model.ProtocolInfos {
     public <init>(java.lang.String);
 }
