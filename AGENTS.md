@@ -127,7 +127,7 @@ Android also behaves differently at runtime:
 - The XML factories and parsers do not support many of the features and attributes that the JDK supports.
   Handle the exceptions for unsupported options, without weakening the protection where they are supported.
 - R8 removes and renames classes and members that are only used with reflection.
-  Avoid looking them up by name, or add a rule to `proguard-rules.pro` of `org.jupnp.android`.
+  Avoid looking them up by name, or add a rule to `proguard-rules.pro` of `org.jupnp.support` for the classes of that bundle, and of `org.jupnp.android` for all others.
 - `AndroidUpnpServiceImpl` starts jUPnP on the main thread, where Android does not allow network I/O such as connecting, sending or resolving host names.
 - `org.jupnp.android` is compiled with the API of Android 4.1 (`android.version` in the root `pom.xml`), so newer Android APIs are not available to it.
 
