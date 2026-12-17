@@ -16,8 +16,6 @@
 package org.jupnp.android;
 
 import java.lang.reflect.Field;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 
@@ -48,56 +46,24 @@ public class AndroidNetworkAddressFactory extends NetworkAddressFactoryImpl {
 
     @Override
     protected boolean isUsableAddress(NetworkInterface networkInterface, InetAddress address) {
-        boolean result = super.isUsableAddress(networkInterface, address);
-        if (result) {
-            // TODO: Workaround Android DNS reverse lookup issue, still a problem on ICS+?
-            // http://4thline.org/projects/mailinglists.html#nabble-td3011461
-            String hostName = address.getHostAddress();
-
-            Field field0;
-            Object target;
-
-            try {
-
-                try {
-                    field0 = InetAddress.class.getDeclaredField("holder");
-                    field0.setAccessible(true);
-                    target = field0.get(address);
-                    field0 = target.getClass().getDeclaredField("hostName");
-                } catch (NoSuchFieldException e) {
-                    // Let's try the non-OpenJDK variant
-                    field0 = InetAddress.class.getDeclaredField("hostName");
-                    target = address;
-                }
-
-                if (field0 != null && target != null && hostName != null) {
-                    field0.setAccessible(true);
-                    field0.set(target, hostName);
-                } else {
-                    return false;
-                }
-
-            } catch (Exception e) {
-                LOGGER.error("Failed injecting hostName to work around Android InetAddress DNS bug: {}", address, e);
-                return false;
-            }
+        if (!super.isUsableAddress(networkInterface, address)) {
+            return false;
         }
-        return result;
-    }
 
-    @Override
-    public InetAddress getLocalAddress(NetworkInterface networkInterface, boolean isIPv6, InetAddress remoteAddress) {
-        // TODO: This is totally random because we can't access low level InterfaceAddress on Android!
-        for (InetAddress localAddress : getInetAddresses(networkInterface)) {
-            if (isIPv6 && localAddress instanceof Inet6Address) {
-                return localAddress;
-            }
-            if (!isIPv6 && localAddress instanceof Inet4Address) {
-                return localAddress;
-            }
+        // The addresses of a network interface have no host name, so InetAddress.getHostName does a reverse DNS lookup.
+        // Set the host name to prevent this, it can be slow and is not allowed on the main thread.
+        try {
+            Field holderField = InetAddress.class.getDeclaredField("holder");
+            holderField.setAccessible(true);
+            Object holder = holderField.get(address);
+            Field hostNameField = holder.getClass().getDeclaredField("hostName");
+            hostNameField.setAccessible(true);
+            hostNameField.set(holder, address.getHostAddress());
+            return true;
+        } catch (Exception e) {
+            LOGGER.error("Failed to set the host name of {} to prevent a DNS lookup", address, e);
+            return false;
         }
-        throw new IllegalStateException(
-                "Can't find any IPv4 or IPv6 address on interface: " + networkInterface.getDisplayName());
     }
 
     @Override
@@ -105,8 +71,7 @@ public class AndroidNetworkAddressFactory extends NetworkAddressFactoryImpl {
         try {
             super.discoverNetworkInterfaces();
         } catch (Exception e) {
-            // TODO: ICS bug on some models with network interface disappearing while enumerated
-            // http://code.google.com/p/android/issues/detail?id=33661
+            // A network interface can disappear while it is analyzed, for example when switching networks
             LOGGER.warn("Exception while enumerating network interfaces, trying once more", e);
             super.discoverNetworkInterfaces();
         }

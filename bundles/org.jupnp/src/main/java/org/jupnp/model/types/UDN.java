@@ -96,7 +96,7 @@ public class UDN {
     public static UDN uniqueSystemIdentifier(String salt) {
         StringBuilder systemSalt = new StringBuilder();
 
-        // Bug: On Android, NetworkInterface.isLoopback() isn't implemented
+        // Android 11 (API level 30) and newer do not give applications the hardware address
         if (!ModelUtil.ANDROID_RUNTIME) {
             systemSalt.append(new String(ModelUtil.getFirstNetworkInterfaceHardwareAddress(), StandardCharsets.UTF_8));
         } else {

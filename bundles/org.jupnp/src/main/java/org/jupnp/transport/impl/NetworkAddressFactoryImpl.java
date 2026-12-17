@@ -200,7 +200,7 @@ public class NetworkAddressFactoryImpl implements NetworkAddressFactory {
             logger.warn("Cannot get hardware address for: {}", inetAddress, e);
             // On Win32: java.lang.Error: IP Helper Library GetIpAddrTable function failed
 
-            // On Android 4.0.3 NullPointerException with inetAddress != null
+            // On Android before 12 (API level 31) NullPointerException when a virtual interface has no parent
 
             // On Android "SocketException: No such device or address" when
             // switching networks (mobile -> WiFi)

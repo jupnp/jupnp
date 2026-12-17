@@ -621,8 +621,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
 
         try {
             return URI.create(uri);
-        } catch (IllegalArgumentException | NullPointerException e) {
-            // Parsing invalid URIs like "http://..." throw a NullPointerException on Android 2.2
+        } catch (IllegalArgumentException e) {
             Logger logger1 = LoggerFactory.getLogger(DeviceDescriptorBinder.class);
             logger1.trace("Illegal URI, trying with ./ prefix", e);
         }

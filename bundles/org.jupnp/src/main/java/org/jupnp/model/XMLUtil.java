@@ -24,18 +24,10 @@ import org.w3c.dom.*;
 
 /**
  * XML handling and printing shortcuts.
- * <p>
- * This class exists because Android 2.1 does not offer any way to print an <code>org.w3c.dom.Document</code>,
- * and it also doesn't implement the most trivial methods to build a DOM (although the API is provided, they
- * fail at runtime). We might be able to remove this class once compatibility for Android 2.1 can be
- * dropped.
- * </p>
  *
  * @author Christian Bauer
  */
 public class XMLUtil {
-
-    // TODO: Evil methods to print XML on Android 2.1 (there is no TransformerFactory)
 
     public static String documentToString(Document document) throws Exception {
         return documentToString(document, true);
@@ -189,9 +181,7 @@ public class XMLUtil {
         }
 
         if (content != null) {
-            // TODO: We'll have that on Android 2.2:
-            // childElement.setTextContent(content.toString());
-            // Meanwhile:
+            // Element.setTextContent does not add a text node for an empty string, which changes the printed XML
             childElement.appendChild(document.createTextNode(content.toString()));
         }
 
@@ -199,7 +189,12 @@ public class XMLUtil {
         return childElement;
     }
 
-    // TODO: Of course, there is no Element.getTextContent() either...
+    /**
+     * Unlike {@link Node#getTextContent()}, this does not include the text of nested elements.
+     *
+     * @param node The node to read.
+     * @return The text of the direct children of the node, never <code>null</code>.
+     */
     public static String getTextContent(Node node) {
         StringBuilder buffer = new StringBuilder();
         NodeList childList = node.getChildNodes();

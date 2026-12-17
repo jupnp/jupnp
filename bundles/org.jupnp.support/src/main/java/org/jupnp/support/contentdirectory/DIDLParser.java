@@ -59,9 +59,6 @@ import org.xml.sax.SAXException;
 /**
  * DIDL parser based on SAX for reading and DOM for writing.
  * <p>
- * This parser requires Android platform level 8 (2.2).
- * </p>
- * <p>
  * Override the {@link #createDescMetaHandler(org.jupnp.support.model.DescMeta, org.jupnp.xml.SAXParser.Handler)}
  * method to read vendor extension content of {@code <desc>} elements. You then should also override the
  * {@link #populateDescMetadata(org.w3c.dom.Element, org.jupnp.support.model.DescMeta)} method for writing.
