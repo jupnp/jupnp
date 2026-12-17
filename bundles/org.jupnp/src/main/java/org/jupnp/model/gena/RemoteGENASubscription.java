@@ -29,6 +29,7 @@ import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.state.StateVariableValue;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
+import org.jupnp.util.SpecificationViolationReporter;
 
 /**
  * An outgoing subscription to a remote service.
@@ -43,6 +44,7 @@ import org.jupnp.model.types.UnsignedIntegerFourBytes;
 public abstract class RemoteGENASubscription extends GENASubscription<RemoteService> {
 
     private boolean terminated;
+    private boolean repeatedZeroReported;
 
     protected PropertyChangeSupport propertyChangeSupport = new PropertyChangeSupport(this);
 
@@ -92,24 +94,26 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
         }
 
         if (this.currentSequence != null) {
+            long current = this.currentSequence.getValue();
+            long received = sequence.getValue();
+            // The sequence wraps to 1, as 0 is reserved for the initial event
+            long expected = current == this.currentSequence.getBits().getMaxValue() ? 1 : current + 1;
 
-            // TODO: Handle rollover to 1!
-            if (this.currentSequence.getValue().equals(this.currentSequence.getBits().getMaxValue())
-                    && sequence.getValue() == 1) {
-                System.err.println("TODO: HANDLE ROLLOVER");
-                return;
+            if (current == 0 && received == 0) {
+                // TODO: UPNP VIOLATION: Some devices send all events with sequence 0 (#243)
+                // As no later event has been received, this event can't be outdated. It can be the initial event that
+                // is sent again, but then it has the same values.
+                if (!repeatedZeroReported) {
+                    repeatedZeroReported = true;
+                    SpecificationViolationReporter.report("Received several events with sequence 0 from device: {}",
+                            getService().getDevice());
+                }
+            } else if (received != expected) {
+                if (received <= current) {
+                    return;
+                }
+                eventsMissed((int) (received - expected));
             }
-
-            if (this.currentSequence.getValue() >= sequence.getValue()) {
-                return;
-            }
-
-            int difference;
-            long expectedValue = currentSequence.getValue() + 1;
-            if ((difference = (int) (sequence.getValue() - expectedValue)) != 0) {
-                eventsMissed(difference);
-            }
-
         }
 
         this.currentSequence = sequence;
