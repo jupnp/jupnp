@@ -10,12 +10,102 @@ Through this API you access the local UPnP stack, and either execute operations 
 
 The following diagram shows the most important interfaces of jUPnP Core:
 
-![API Overview](img/api-overview.png)
+```mermaid
+---
+config:
+  class:
+    hideEmptyMembersBox: true
+---
+classDiagram
+    direction LR
+    accTitle: The most important interfaces of jUPnP Core
+    accDescr: The UpnpService provides the ControlPoint, Router, Registry, UpnpServiceConfiguration and ProtocolFactory.
+
+    class ControlPoint {
+        search(UpnpHeader)
+        execute(ActionCallback)
+        execute(SubscriptionCallback)
+    }
+    class RegistryListener {
+        remoteDeviceDiscoveryStarted(...)
+        remoteDeviceDiscoveryFailed(...)
+        remoteDeviceAdded(...)
+        remoteDeviceUpdated(...)
+        remoteDeviceRemoved(...)
+        localDeviceAdded(...)
+        localDeviceRemoved(...)
+        beforeShutdown(...)
+        afterShutdown()
+    }
+    class Router {
+        StreamClient
+        StreamServer
+        DatagramIO
+        MulticastReceiver
+    }
+    class UpnpServiceConfiguration {
+        NetworkAddressFactory
+        DatagramProcessor
+        SOAPActionProcessor
+        GENAEventProcessor
+        DeviceDescriptorBinder
+        ServiceDescriptorBinder
+    }
+
+    UpnpService --> ControlPoint
+    UpnpService --> Registry
+    UpnpService --> ProtocolFactory
+    UpnpService --> Router
+    UpnpService --> UpnpServiceConfiguration
+    Registry --> "0..*" RegistryListener
+    Registry <-- RegistryMaintainer
+    UpnpServiceConfiguration ..> TransportConfiguration
+```
+
+The `DefaultUpnpServiceConfiguration` uses the `TransportConfiguration` of the HTTP transport in your application to create the `StreamClient` and `StreamServer`, see [Configuring network transports](advanced.md#configuring-network-transports).
 
 You'll be calling these interfaces to work with UPnP devices and interact with UPnP services.
 jUPnP provides a fine-grained meta-model representing these artifacts:
 
-![Metamodel Overview](img/metamodel-overview.png)
+```mermaid
+---
+config:
+  class:
+    hideEmptyMembersBox: true
+---
+classDiagram
+    direction LR
+    accTitle: The metamodel of jUPnP Core
+    accDescr: A Device has an identity, details, a type, icons, embedded devices and services. A Service has a type, an identifier, actions and state variables. Devices and services are either remote or local.
+
+    class Device {
+        DeviceType type
+        Icon[] icons
+        Device[] embeddedDevices
+    }
+    class DeviceDetails {
+        ManufacturerDetails manufacturerDetails
+        ModelDetails modelDetails
+    }
+    class Service {
+        ServiceType serviceType
+        ServiceId serviceId
+        Action[] actions
+        StateVariable[] stateVariables
+    }
+    class LocalService {
+        ServiceManager manager
+    }
+
+    Device <|-- RemoteDevice
+    Device <|-- LocalDevice
+    Device --> DeviceIdentity
+    Device --> DeviceDetails
+    Device --> "0..*" Service
+    DeviceIdentity <|-- RemoteDeviceIdentity
+    Service <|-- RemoteService
+    Service <|-- LocalService
+```
 
 In this chapter we'll walk through the API and metamodel in more detail, starting with the `UpnpService`.
 
