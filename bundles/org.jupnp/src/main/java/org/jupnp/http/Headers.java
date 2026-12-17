@@ -40,6 +40,11 @@ public class Headers implements Map<String, List<String>> {
     static final byte CR = 13;
     static final byte LF = 10;
 
+    /**
+     * Name of the SOAP action header, as spelled in the SOAP 1.1 specification.
+     */
+    private static final String SOAP_ACTION = "SOAPAction";
+
     final Map<String, List<String>> map = new HashMap<>(32);
     private boolean normalizeHeaders = true;
 
@@ -172,6 +177,11 @@ public class Headers implements Map<String, List<String>> {
         if (normalizeHeaders) {
             if (key == null) {
                 return null;
+            }
+            // TODO: UPNP VIOLATION: Some routers don't ignore the case of this name and only accept the spelling of the
+            // SOAP specification (#120)
+            if (SOAP_ACTION.equalsIgnoreCase(key)) {
+                return SOAP_ACTION;
             }
             if (isNormalized(key)) {
                 return key;
