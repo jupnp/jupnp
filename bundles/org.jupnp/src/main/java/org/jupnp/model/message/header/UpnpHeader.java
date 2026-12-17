@@ -100,27 +100,32 @@ public abstract class UpnpHeader<T> {
         };
 
         private final String httpName;
-        private final Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerTypes;
+        // The iteration order matters when there are multiple types: the first one that accepts a value is used
+        private final Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerFactories;
 
-        Type(String httpName, Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerClass) {
+        Type(String httpName, Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerFactories) {
             this.httpName = httpName;
-            this.headerTypes = headerClass;
+            this.headerFactories = headerFactories;
         }
 
         public String getHttpName() {
             return httpName;
         }
 
-        public Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> getHeaderTypes() {
-            return headerTypes;
+        /**
+         * @return The potential header subtypes, in the order in which they are tried when parsing a value.
+         */
+        @SuppressWarnings("unchecked")
+        public Class<? extends UpnpHeader>[] getHeaderTypes() {
+            return headerFactories.keySet().toArray(new Class[0]);
         }
 
         public boolean isValidHeaderType(Class<? extends UpnpHeader> clazz) {
-            if (headerTypes.containsKey(clazz)) {
+            if (headerFactories.containsKey(clazz)) {
                 return true;
             }
 
-            for (Class<? extends UpnpHeader> permissibleType : headerTypes.keySet()) {
+            for (Class<? extends UpnpHeader> permissibleType : headerFactories.keySet()) {
                 if (permissibleType.isAssignableFrom(clazz)) {
                     return true;
                 }
@@ -177,16 +182,13 @@ public abstract class UpnpHeader<T> {
         final Logger logger = LoggerFactory.getLogger(UpnpHeader.class);
 
         // Try all the UPnP headers and see if one matches our value parsers
-        Map<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerTypes = type.getHeaderTypes();
         UpnpHeader upnpHeader = null;
-
-        for (Map.Entry<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> headerType : headerTypes
+        for (Map.Entry<Class<? extends UpnpHeader>, Supplier<? extends UpnpHeader>> entry : type.headerFactories
                 .entrySet()) {
-            Class<? extends UpnpHeader> headerClass = headerType.getKey();
-            Supplier<? extends UpnpHeader> factory = headerType.getValue();
+            Class<? extends UpnpHeader> headerClass = entry.getKey();
             try {
                 logger.trace("Trying to parse '{}' with class: {}", type, headerClass.getSimpleName());
-                upnpHeader = factory.get();
+                upnpHeader = entry.getValue().get();
                 if (headerValue != null) {
                     upnpHeader.setString(headerValue);
                 }
