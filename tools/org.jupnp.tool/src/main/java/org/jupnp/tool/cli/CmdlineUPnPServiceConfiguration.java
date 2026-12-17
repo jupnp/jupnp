@@ -17,6 +17,7 @@ package org.jupnp.tool.cli;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -28,7 +29,6 @@ import org.jupnp.transport.impl.StreamClientConfigurationImpl;
 import org.jupnp.transport.jetty12.Jetty12TransportConfiguration;
 import org.jupnp.transport.spi.NetworkAddressFactory;
 import org.jupnp.transport.spi.StreamClient;
-import org.jupnp.transport.spi.StreamClientConfiguration;
 import org.jupnp.transport.spi.StreamServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,7 +71,8 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
 
     private ExecutorService asyncExecutorService;
 
-    private final StreamClientConfiguration configuration;
+    private volatile ScheduledExecutorService searchResponseScheduler;
+
     private final TransportConfiguration transportConfiguration;
 
     // instance methods
@@ -80,7 +81,6 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
         super();
         createExecutorServices();
 
-        configuration = new StreamClientConfigurationImpl(mainExecutorService);
         transportConfiguration = new Jetty12TransportConfiguration();
     }
 
@@ -96,15 +96,11 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     private void createExecutorServices() {
         mainExecutorService = new MonitoredQueueingThreadPoolExecutor("jupnptool-main", MAIN_POOL_SIZE);
         asyncExecutorService = new MonitoredQueueingThreadPoolExecutor("jupnptool-async", ASYNC_POOL_SIZE);
+        searchResponseScheduler = createSearchResponseScheduler();
     }
 
     protected ExecutorService getMainExecutorService() {
         return mainExecutorService;
-    }
-
-    @Override
-    public Executor getRegistryMaintainerExecutor() {
-        return getMainExecutorService();
     }
 
     @Override
@@ -113,23 +109,13 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     }
 
     @Override
-    public ExecutorService getMulticastReceiverExecutor() {
-        return getMainExecutorService();
-    }
-
-    @Override
-    public ExecutorService getDatagramIOExecutor() {
-        return getMainExecutorService();
-    }
-
-    @Override
-    public ExecutorService getStreamServerExecutorService() {
-        return getMainExecutorService();
-    }
-
-    @Override
     public ExecutorService getAsyncProtocolExecutor() {
         return asyncExecutorService;
+    }
+
+    @Override
+    public ScheduledExecutorService getSearchResponseScheduler() {
+        return searchResponseScheduler;
     }
 
     @Override
@@ -141,6 +127,9 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
     public void shutdown() {
         LOGGER.debug("Shutting down executor services");
         shutdownExecutorServices();
+        restartStreamClientExecutorService();
+        restartEventDeliveryExecutorService();
+        restartTransportExecutorService();
 
         // create the executor again ready for reuse in case the runtime is started up again.
         createExecutorServices();
@@ -153,11 +142,15 @@ public class CmdlineUPnPServiceConfiguration extends DefaultUpnpServiceConfigura
         if (asyncExecutorService != null) {
             asyncExecutorService.shutdownNow();
         }
+        if (searchResponseScheduler != null) {
+            searchResponseScheduler.shutdownNow();
+        }
     }
 
     @Override
     public StreamClient createStreamClient() {
-        return transportConfiguration.createStreamClient(getSyncProtocolExecutorService(), configuration);
+        ExecutorService executor = getStreamClientExecutorService();
+        return transportConfiguration.createStreamClient(executor, new StreamClientConfigurationImpl(executor));
     }
 
     @Override

@@ -20,12 +20,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ServiceReference;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.types.Datatype;
 import org.jupnp.model.types.ServiceId;
 import org.jupnp.model.types.ServiceType;
+import org.jupnp.util.SpecificationViolationReporter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,6 +37,8 @@ import org.slf4j.LoggerFactory;
  * @author Christian Bauer
  */
 public abstract class Service<D extends Device, S extends Service> {
+
+    private static final int MAX_DISCARDED_ACTION_SAMPLES = 3;
 
     private final Logger logger = LoggerFactory.getLogger(Service.class);
 
@@ -139,6 +143,24 @@ public abstract class Service<D extends Device, S extends Service> {
     }
 
     public List<ValidationError> validate() {
+        // The number of state variables, actions and arguments is chosen by the descriptor, so is the number of
+        // specification violations their validation reports: report a few per service and count the others
+        boolean limitingReports = ValidationReports.beginService();
+        try {
+            return validateDescriptor();
+        } finally {
+            if (limitingReports) {
+                int suppressedReports = ValidationReports.endService();
+                if (suppressedReports > 0) {
+                    SpecificationViolationReporter.report(getDevice(),
+                            "{} more violations in the descriptor of service '{}' are not reported", suppressedReports,
+                            ModelUtil.toDiagnosticString(getServiceId()));
+                }
+            }
+        }
+    }
+
+    private List<ValidationError> validateDescriptor() {
         List<ValidationError> errors = new ArrayList<>();
 
         if (getServiceType() == null) {
@@ -162,6 +184,8 @@ public abstract class Service<D extends Device, S extends Service> {
         }
 
         if (hasActions()) {
+            int discardedActions = 0;
+            List<String> discardedActionSamples = new ArrayList<>(MAX_DISCARDED_ACTION_SAMPLES);
             for (Action action : getActions()) {
 
                 // Instead of bailing out here, we try to continue if an action is invalid
@@ -170,7 +194,10 @@ public abstract class Service<D extends Device, S extends Service> {
                 List<ValidationError> actionErrors = action.validate();
                 if (!actionErrors.isEmpty()) {
                     actions.remove(action.getName()); // Remove it
-                    logger.warn("Discarding invalid action of service '{}': {}", getServiceId(), action.getName());
+                    discardedActions++;
+                    if (discardedActionSamples.size() < MAX_DISCARDED_ACTION_SAMPLES) {
+                        discardedActionSamples.add(ModelUtil.toDiagnosticString(action.getName()));
+                    }
                     // log details only in debug level
                     if (logger.isDebugEnabled()) {
                         for (ValidationError actionError : actionErrors) {
@@ -178,6 +205,10 @@ public abstract class Service<D extends Device, S extends Service> {
                         }
                     }
                 }
+            }
+            if (discardedActions > 0) {
+                logger.warn("Discarded {} invalid actions of service '{}', examples: {}", discardedActions,
+                        ModelUtil.toDiagnosticString(getServiceId()), discardedActionSamples);
             }
         }
 

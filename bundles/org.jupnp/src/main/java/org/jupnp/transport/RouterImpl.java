@@ -19,11 +19,13 @@ import java.net.BindException;
 import java.net.DatagramPacket;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -43,6 +45,7 @@ import org.jupnp.transport.spi.MulticastReceiver;
 import org.jupnp.transport.spi.NetworkAddressFactory;
 import org.jupnp.transport.spi.NoNetworkException;
 import org.jupnp.transport.spi.StreamClient;
+import org.jupnp.transport.spi.StreamClientConfiguration;
 import org.jupnp.transport.spi.StreamServer;
 import org.jupnp.transport.spi.UpnpStream;
 import org.jupnp.util.Exceptions;
@@ -139,6 +142,10 @@ public class RouterImpl implements Router {
                     return true;
                 } catch (InitializationException e) {
                     handleStartFailure(e);
+                } catch (RejectedExecutionException e) {
+                    // A transport that its executor didn't accept is never started, the router must not claim
+                    // to be enabled without it
+                    handleStartFailure(new InitializationException("Could not start transports", e));
                 } finally {
                     if (!enabled) {
                         // transports started before any failure would otherwise keep running, as disable() only
@@ -258,6 +265,97 @@ public class RouterImpl implements Router {
         }
     }
 
+    @Override
+    public List<NetworkAddress> getSearchResponseStreamServers(InetAddress receivedOn, InetAddress controlPoint)
+            throws RouterException {
+        InetAddress address;
+        lock(readLock);
+        try {
+            if (!enabled) {
+                return List.of();
+            }
+            address = selectUnicastAddress(receivedOn, controlPoint, true);
+            if (address == null) {
+                logger.debug("No bound stream server on the receiving network for {}", receivedOn);
+                return List.of();
+            }
+        } finally {
+            unlock(readLock);
+        }
+
+        // The advertised endpoint can be customized independently of the local UDP send socket.
+        List<NetworkAddress> endpoints = getActiveStreamServers(address);
+        return endpoints.isEmpty() ? List.of() : List.of(endpoints.get(0));
+    }
+
+    private InetAddress selectUnicastAddress(InetAddress preferred, InetAddress destination,
+            boolean requireStreamServer) {
+        // A socket can't send to a destination in another address family than the one of its bound address
+        if (datagramIOs.containsKey(preferred) && preferred.getAddress().length == destination.getAddress().length
+                && (!requireStreamServer || streamServers.containsKey(preferred))) {
+            return preferred;
+        }
+
+        NetworkInterface receivingInterface = getNetworkInterface(preferred);
+        InetAddress best = null;
+        int bestScore = -1;
+        for (InetAddress candidate : datagramIOs.keySet()) {
+            if (requireStreamServer && !streamServers.containsKey(candidate)) {
+                continue;
+            }
+            if (candidate.getAddress().length != destination.getAddress().length) {
+                continue;
+            }
+            Short prefix = networkAddressFactory.getAddressNetworkPrefixLength(candidate);
+            boolean sameNetwork = prefix != null && isInSubnet(preferred, candidate, prefix);
+            if (receivingInterface != null ? !receivingInterface.equals(getNetworkInterface(candidate))
+                    : preferred != null && !sameNetwork) {
+                continue;
+            }
+            boolean reachesDestination = prefix != null && isInSubnet(destination, candidate, prefix);
+            if (requireStreamServer && preferred == null && !reachesDestination) {
+                continue;
+            }
+            int score = reachesDestination ? prefix + 2 : sameNetwork ? 1 : 0;
+            if (score > bestScore) {
+                best = candidate;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    private static NetworkInterface getNetworkInterface(InetAddress address) {
+        if (address != null) {
+            try {
+                return NetworkInterface.getByInetAddress(address);
+            } catch (SocketException e) {
+                // Fall back to comparing the configured network prefixes.
+            }
+        }
+        return null;
+    }
+
+    private static boolean isInSubnet(InetAddress address, InetAddress candidate, int prefix) {
+        if (address == null) {
+            return false;
+        }
+        byte[] first = address.getAddress();
+        byte[] second = candidate.getAddress();
+        if (first.length != second.length || prefix <= 0 || prefix > first.length * Byte.SIZE) {
+            return false;
+        }
+        int wholeBytes = prefix / Byte.SIZE;
+        int remainingBits = prefix % Byte.SIZE;
+        for (int i = 0; i < wholeBytes; i++) {
+            if (first[i] != second[i]) {
+                return false;
+            }
+        }
+        return remainingBits == 0
+                || (((first[wholeBytes] ^ second[wholeBytes]) & 0xFF) >>> (Byte.SIZE - remainingBits)) == 0;
+    }
+
     /**
      * Obtains the asynchronous protocol {@code Executor} and runs the protocol created
      * by the {@link org.jupnp.protocol.ProtocolFactory} for the given message.
@@ -299,14 +397,27 @@ public class RouterImpl implements Router {
     public void received(UpnpStream stream) {
         if (!enabled) {
             logger.debug("Router disabled, ignoring incoming: {}", stream);
+            stream.rejected(new RejectedExecutionException("Router is disabled"));
             return;
         }
         logger.debug("Received synchronous stream: {}", stream);
-        getConfiguration().getSyncProtocolExecutorService().execute(stream);
+        try {
+            getConfiguration().getSyncProtocolExecutorService().execute(stream);
+        } catch (RejectedExecutionException e) {
+            stream.rejected(e);
+        }
     }
 
     /**
-     * Sends the UDP datagram on all bound {@link org.jupnp.transport.spi.DatagramIO}s.
+     * Sends the UDP datagram on all bound {@link org.jupnp.transport.spi.DatagramIO}s if it is addressed to a
+     * multicast group.
+     * <p>
+     * A unicast datagram (e.g. a search response) is sent only once, otherwise its destination would receive one
+     * copy for each bound address. It is sent with the <code>DatagramIO</code> bound to the
+     * {@link OutgoingDatagramMessage#getLocalAddress() local address} of the message. If that address is not
+     * bound, look for a bound address on the receiving network. It is not sent if no bound address is in the
+     * address family of its destination.
+     * </p>
      *
      * @param msg The UDP datagram message to send.
      */
@@ -315,8 +426,18 @@ public class RouterImpl implements Router {
         lock(readLock);
         try {
             if (enabled) {
-                for (DatagramIO datagramIO : datagramIOs.values()) {
-                    datagramIO.send(msg);
+                if (msg.getDestinationAddress().isMulticastAddress()) {
+                    for (DatagramIO datagramIO : datagramIOs.values()) {
+                        datagramIO.send(msg);
+                    }
+                } else if (!datagramIOs.isEmpty()) {
+                    InetAddress address = selectUnicastAddress(msg.getLocalAddress(), msg.getDestinationAddress(),
+                            false);
+                    if (address != null) {
+                        datagramIOs.get(address).send(msg);
+                    } else {
+                        logger.debug("No bound datagram socket on the receiving network for {}", msg.getLocalAddress());
+                    }
                 }
             } else {
                 logger.debug("Router disabled, not sending datagram: {}", msg);
@@ -352,6 +473,25 @@ public class RouterImpl implements Router {
                 logger.debug("Router disabled, not sending stream request: {}", msg);
                 return null;
             }
+        } finally {
+            unlock(readLock);
+        }
+    }
+
+    @Override
+    public int getStreamRequestTimeoutSeconds() {
+        try {
+            lock(readLock);
+        } catch (RouterException e) {
+            if (e.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return 0;
+        }
+        try {
+            StreamClientConfiguration clientConfiguration = streamClient == null ? null
+                    : streamClient.getConfiguration();
+            return clientConfiguration == null ? 0 : clientConfiguration.getTimeoutSeconds();
         } finally {
             unlock(readLock);
         }

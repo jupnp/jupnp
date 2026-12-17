@@ -39,6 +39,8 @@ public class FauxAsyncContext {
 
     private boolean isCompleted;
 
+    private volatile boolean isTimedOut;
+
     public FauxAsyncContext(HttpServletRequest request, HttpServletResponse response) {
         this.request = request;
         this.response = response;
@@ -107,6 +109,16 @@ public class FauxAsyncContext {
     }
 
     /**
+     * Returns true if {@link #waitForTimeoutOrCompletion()} has stopped waiting before the complete() method was
+     * called. The servlet has returned by then, the request and the response must not be used anymore.
+     *
+     * @return
+     */
+    public boolean isTimedOut() {
+        return isTimedOut;
+    }
+
+    /**
      * Blocks the current thread for the set timeout, can be stopped by calling
      * the complete() method.
      */
@@ -128,6 +140,7 @@ public class FauxAsyncContext {
                     // if our wait is interrupted stop waiting.
 
                     isRunning = false;
+                    isTimedOut = !isCompleted;
                     return;
                 }
 
@@ -137,6 +150,7 @@ public class FauxAsyncContext {
                 if (totalTimeout <= 0) {
 
                     isRunning = false;
+                    isTimedOut = !isCompleted;
                     return;
                 }
             }

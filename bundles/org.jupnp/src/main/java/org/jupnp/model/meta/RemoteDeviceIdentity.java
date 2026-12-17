@@ -27,9 +27,10 @@ import org.jupnp.model.types.UDN;
  * Additional identifying information only relevant for discovered remote devices.
  * <p>
  * This information always includes the URL of the device's descriptor, and the
- * local network interface address we should use in the future, because it is
- * guaranteed to be reachable by this remote device (e.g. when we build a local
- * callback URL).
+ * local network interface address on which the device was discovered. That address
+ * is derived from the source address of an SSDP datagram, which is not authenticated:
+ * it is a hint and no guarantee that this remote device can reach us on it (e.g. when
+ * we build a local callback URL).
  * </p>
  * <p>
  * Optional is the remote hosts interface MAC hardware address. If we have it, we

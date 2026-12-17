@@ -106,6 +106,14 @@ public interface Router {
     List<NetworkAddress> getActiveStreamServers(InetAddress preferredAddress) throws RouterException;
 
     /**
+     * Selects a stream server reachable on the network that received the search.
+     */
+    default List<NetworkAddress> getSearchResponseStreamServers(InetAddress receivedOn, InetAddress controlPoint)
+            throws RouterException {
+        return getActiveStreamServers(receivedOn);
+    }
+
+    /**
      * <p>
      * This method is called internally by the transport layer when a datagram, either unicast or
      * multicast, has been received. An implementation of this interface has to handle the received
@@ -126,6 +134,7 @@ public interface Router {
      * a UPnP protocol. This method should not block until the execution completes, the calling thread
      * should be free to process the next reception as soon as possible. Typically this means starting
      * a new thread of execution in this method.
+     * Call {@link UpnpStream#rejected(Throwable)} if the stream cannot be submitted.
      * </p>
      * 
      * @param stream
@@ -152,6 +161,15 @@ public interface Router {
      * @throws RouterException if a recoverable error, such as thread interruption, occurs.
      */
     StreamResponseMessage send(StreamRequestMessage msg) throws RouterException;
+
+    /**
+     * The time after which {@link #send(StreamRequestMessage)} gives up waiting for a response.
+     *
+     * @return The request timeout of the stream client in seconds, or <code>0</code> if it is not known.
+     */
+    default int getStreamRequestTimeoutSeconds() {
+        return 0;
+    }
 
     /**
      * <p>

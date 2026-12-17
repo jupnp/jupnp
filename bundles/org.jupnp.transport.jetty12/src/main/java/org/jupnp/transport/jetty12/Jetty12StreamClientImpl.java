@@ -16,12 +16,14 @@
 package org.jupnp.transport.jetty12;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.client.StringRequestContent;
+import org.eclipse.jetty.http.HttpCookieStore;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
@@ -49,6 +51,12 @@ import org.slf4j.LoggerFactory;
  */
 public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientConfigurationImpl, Request> {
 
+    /**
+     * Upper limit for everything in a response that is not the body: status line, header fields, chunk extensions and
+     * trailer fields. UPnP responses stay far below this.
+     */
+    private static final int MAX_RESPONSE_HEADERS_SIZE = 64 * 1024;
+
     private final Logger logger = LoggerFactory.getLogger(StreamClient.class);
 
     protected final StreamClientConfigurationImpl configuration;
@@ -58,11 +66,22 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
         this.configuration = configuration;
 
         httpClient = new HttpClient();
+        httpClient.setHttpCookieStore(new HttpCookieStore.Empty());
+        // Redirects would bypass the HTTPS check in AbstractStreamClient.
+        httpClient.setFollowRedirects(false);
 
         // These are some safety settings, we should never run into these timeouts as we
         // do our own expiration checking
         httpClient.setConnectTimeout((getConfiguration().getTimeoutSeconds() + 5) * 1000L);
         httpClient.setMaxConnectionsPerDestination(2);
+        // A response may take as long as the request timeout, an idle connection must not be closed before that
+        httpClient
+                .setIdleTimeout(TimeUnit.SECONDS.toMillis(Math.max(60L, getConfiguration().getTimeoutSeconds() + 5L)));
+        httpClient.setDestinationIdleTimeout(TimeUnit.SECONDS.toMillis(10));
+
+        // Jetty's default of -1 means unlimited, the client would buffer header and trailer fields for as long as
+        // the peer keeps sending them. Only the response body is limited (by Request#send()).
+        httpClient.setMaxResponseHeadersSize(MAX_RESPONSE_HEADERS_SIZE);
 
         int cpus = Runtime.getRuntime().availableProcessors();
         int maxThreads = 5 * cpus;
@@ -82,6 +101,11 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
             logger.error("Failed to instantiate HTTP client", e);
             throw new InitializationException("Failed to instantiate HTTP client", e);
         }
+
+        // Don't offer or decode compressed responses (the client registers a gzip decoder when it starts).
+        // Responses are buffered up to a maximum size, which has to limit the bytes a device sends and not
+        // what a few of them expand to.
+        httpClient.getContentDecoderFactories().clear();
     }
 
     @Override

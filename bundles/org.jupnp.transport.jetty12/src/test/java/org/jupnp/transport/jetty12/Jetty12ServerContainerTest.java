@@ -16,6 +16,7 @@
 package org.jupnp.transport.jetty12;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -110,6 +111,37 @@ class Jetty12ServerContainerTest {
             assertEquals(port, rebound.getPort());
         } finally {
             rebound.stop();
+        }
+    }
+
+    /**
+     * The stream servers call startIfNotRunning() from an executor. If that call only arrives after stopIfRunning(),
+     * it must not start the replacement server: nobody would stop it and no handler could be set on it.
+     */
+    @Test
+    void startIfNotRunningAfterStopIfRunningDoesNotStartEmptyServer() throws Exception {
+        UpnpServiceConfiguration configuration = new MockUpnpServiceConfiguration(false, true);
+        MockRouter router = new MockRouter(configuration, new MockProtocolFactory());
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+
+        StreamServer<Jetty12StreamServerConfigurationImpl> stopped = new Jetty12StreamServerImpl(
+                new Jetty12StreamServerConfigurationImpl(0));
+        StreamServer<Jetty12StreamServerConfigurationImpl> next = new Jetty12StreamServerImpl(
+                new Jetty12StreamServerConfigurationImpl(0));
+        try {
+            stopped.init(loopback, router);
+            stopped.stop();
+
+            // the late call of a stream server that has been stopped already
+            stopped.run();
+            assertFalse(Jetty12ServerContainer.INSTANCE.server.isRunning());
+
+            // the container is still usable
+            next.init(loopback, router);
+            next.run();
+            assertTrue(Jetty12ServerContainer.INSTANCE.server.isStarted());
+        } finally {
+            next.stop();
         }
     }
 }

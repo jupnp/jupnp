@@ -21,7 +21,6 @@ import static org.jupnp.binding.xml.Descriptor.Service.ELEMENT;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import org.jupnp.binding.staging.MutableAction;
 import org.jupnp.binding.staging.MutableActionArgument;
@@ -201,14 +200,16 @@ public class UDA10ServiceDescriptorBinderSAXImpl extends UDA10ServiceDescriptorB
                     getInstance().name = getCharacters();
                     break;
                 case direction:
+                    // Compared, not converted to upper case: the text can have any length
                     String directionString = getCharacters();
-                    try {
-                        getInstance().direction = ActionArgument.Direction
-                                .valueOf(directionString.toUpperCase(Locale.ENGLISH));
-                    } catch (IllegalArgumentException e) {
-                        // TODO: UPNP VIOLATION: Pelco SpectraIV-IP uses illegal value INOUT
-                        SpecificationViolationReporter.report("Invalid action argument direction, assuming 'IN': {}",
-                                directionString);
+                    if (ActionArgument.Direction.OUT.name().equalsIgnoreCase(directionString)) {
+                        getInstance().direction = ActionArgument.Direction.OUT;
+                    } else {
+                        if (!ActionArgument.Direction.IN.name().equalsIgnoreCase(directionString)) {
+                            // TODO: UPNP VIOLATION: Pelco SpectraIV-IP uses illegal value INOUT
+                            SpecificationViolationReporter
+                                    .report("Invalid action argument direction, assuming 'IN': {}", directionString);
+                        }
                         getInstance().direction = ActionArgument.Direction.IN;
                     }
                     break;
@@ -241,8 +242,8 @@ public class UDA10ServiceDescriptorBinderSAXImpl extends UDA10ServiceDescriptorB
                 MutableStateVariable stateVariable = new MutableStateVariable();
 
                 String sendEventsAttributeValue = attributes.getValue(ATTRIBUTE.sendEvents.toString());
-                stateVariable.eventDetails = new StateVariableEventDetails(sendEventsAttributeValue != null
-                        && sendEventsAttributeValue.toUpperCase(Locale.ENGLISH).equals("YES"));
+                stateVariable.eventDetails = new StateVariableEventDetails(
+                        "YES".equalsIgnoreCase(sendEventsAttributeValue));
 
                 getInstance().add(stateVariable);
                 new StateVariableHandler(stateVariable, this);

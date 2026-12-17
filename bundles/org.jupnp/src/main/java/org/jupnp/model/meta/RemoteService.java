@@ -19,6 +19,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.jupnp.model.Constants;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.types.ServiceId;
@@ -81,14 +82,23 @@ public class RemoteService extends Service<RemoteDevice, RemoteService> {
 
         if (getDescriptorURI() == null) {
             errors.add(new ValidationError(getClass(), "descriptorURI", "Descriptor location (SCPDURL) is required"));
+        } else if (getDescriptorURI().toString().length() > Constants.MAX_DESCRIPTOR_URL_LENGTH) {
+            errors.add(new ValidationError(getClass(), "descriptorURI", "Descriptor location (SCPDURL) is longer than "
+                    + Constants.MAX_DESCRIPTOR_URL_LENGTH + " characters"));
         }
 
         if (getControlURI() == null) {
             errors.add(new ValidationError(getClass(), "controlURI", "Control URL is required"));
+        } else if (getControlURI().toString().length() > Constants.MAX_DESCRIPTOR_URL_LENGTH) {
+            errors.add(new ValidationError(getClass(), "controlURI",
+                    "Control URL is longer than " + Constants.MAX_DESCRIPTOR_URL_LENGTH + " characters"));
         }
 
         if (getEventSubscriptionURI() == null) {
             errors.add(new ValidationError(getClass(), "eventSubscriptionURI", "Event subscription URL is required"));
+        } else if (getEventSubscriptionURI().toString().length() > Constants.MAX_DESCRIPTOR_URL_LENGTH) {
+            errors.add(new ValidationError(getClass(), "eventSubscriptionURI",
+                    "Event subscription URL is longer than " + Constants.MAX_DESCRIPTOR_URL_LENGTH + " characters"));
         }
 
         return errors;

@@ -45,7 +45,8 @@ class InvalidActionXMLProcessingTest {
     static String[][] getInvalidXMLFile() {
         return new String[][] { { "/invalidxml/control/request_missing_envelope.xml" },
                 { "/invalidxml/control/request_missing_action_namespace.xml" },
-                { "/invalidxml/control/request_invalid_action_namespace.xml" }, };
+                { "/invalidxml/control/request_invalid_action_namespace.xml" },
+                { "/invalidxml/control/request_doctype.xml" }, };
     }
 
     static String[][] getInvalidRecoverableXMLFile() {

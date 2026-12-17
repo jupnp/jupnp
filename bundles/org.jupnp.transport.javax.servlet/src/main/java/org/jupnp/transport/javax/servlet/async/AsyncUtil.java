@@ -15,6 +15,7 @@
  */
 package org.jupnp.transport.javax.servlet.async;
 
+import javax.servlet.ServletOutputStream;
 import javax.servlet.ServletRequest;
 
 /**
@@ -26,19 +27,23 @@ import javax.servlet.ServletRequest;
  */
 public class AsyncUtil {
 
-    static {
-        boolean servlet3 = false;
-        try {
-            servlet3 = ServletRequest.class.getMethod("startAsync") != null;
-        } catch (Exception e) {
-        } finally {
-            SERVLET3_SUPPORT = servlet3;
-        }
-    }
-
     /**
      * True if the {@link ServletRequest} class has a "startAsync" method,
      * otherwise false.
      */
-    public static final boolean SERVLET3_SUPPORT;
+    public static final boolean SERVLET3_SUPPORT = hasMethod(ServletRequest.class, "startAsync");
+
+    static final boolean NON_BLOCKING_WRITE_SUPPORT = hasMethod(ServletOutputStream.class, "isReady");
+
+    // Servlet 3.1 brought non-blocking reads together with non-blocking writes
+    static final boolean NON_BLOCKING_READ_SUPPORT = NON_BLOCKING_WRITE_SUPPORT;
+
+    static boolean hasMethod(Class<?> type, String name) {
+        try {
+            type.getMethod(name);
+            return true;
+        } catch (NoSuchMethodException | SecurityException e) {
+            return false;
+        }
+    }
 }

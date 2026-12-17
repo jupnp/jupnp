@@ -26,6 +26,9 @@ import org.jupnp.model.meta.RemoteDevice;
  * </p>
  * <p>
  * Implementations will be called concurrently by several threads, they should be thread-safe.
+ * Device addition, update and removal callbacks for a listener are delivered in registry order for each
+ * root device. If a listener falls behind, intermediate callbacks can be coalesced. The registry then
+ * reconciles additions and removals so callbacks reflect current membership.
  * </p>
  * <p>
  * Listener methods are called in a separate thread, so you can execute

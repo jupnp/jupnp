@@ -16,15 +16,18 @@
 package org.jupnp.registry;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import org.jupnp.UpnpService;
@@ -32,14 +35,22 @@ import org.jupnp.UpnpServiceConfiguration;
 import org.jupnp.model.DiscoveryOptions;
 import org.jupnp.model.ExpirationDetails;
 import org.jupnp.model.ServiceReference;
+import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.gena.RemoteGENASubscription;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
+import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.meta.Service;
+import org.jupnp.model.resource.DeviceDescriptorResource;
+import org.jupnp.model.resource.IconResource;
 import org.jupnp.model.resource.Resource;
+import org.jupnp.model.resource.ServiceControlResource;
+import org.jupnp.model.resource.ServiceDescriptorResource;
+import org.jupnp.model.resource.ServiceEventCallbackResource;
+import org.jupnp.model.resource.ServiceEventSubscriptionResource;
 import org.jupnp.model.types.DeviceType;
 import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
@@ -54,11 +65,20 @@ import org.slf4j.LoggerFactory;
  */
 public class RegistryImpl implements Registry {
 
+    private static final long PENDING_EVENT_WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
+    // A stray event with an unknown subscription identifier must not use up the wait of the genuine initial event
+    private static final int PENDING_EVENT_WAITERS_PER_SUBSCRIPTION = 2;
+
     private final Logger logger = LoggerFactory.getLogger(Registry.class);
 
     protected UpnpService upnpService;
     protected RegistryMaintainer registryMaintainer;
     protected final Set<RemoteGENASubscription> pendingSubscriptionsLock = new HashSet<>();
+    // Both maps are guarded by pendingSubscriptionsLock. A null waiter key denotes the legacy unscoped lookup.
+    // Like the event callback path, the keys identify a service by its device UDN and service ID, also for a
+    // subscription which refers to another instance of the service than the callback resource.
+    private final Map<ServiceReference, Integer> pendingSubscriptionsByService = new HashMap<>();
+    private final Map<ServiceReference, Integer> pendingSubscriptionWaiters = new HashMap<>();
     protected Object lock = new Object();
 
     public RegistryImpl() {
@@ -103,8 +123,19 @@ public class RegistryImpl implements Registry {
     // #################################################################################################
 
     protected final Set<RegistryListener> registryListeners = new CopyOnWriteArraySet<>();
-    protected final Set<RegistryItem<URI, Resource>> resourceItems = Collections
-            .newSetFromMap(new ConcurrentHashMap<>());
+
+    // Whether resources of this class might match other paths than their own. jUPnP's own resource classes do not
+    // override Resource#matches(URI), the registry finds them by their path. Any other class, a subclass of one of
+    // these included, can override it, so the registry asks each of its resources. Compares the classes, and does not
+    // look up the method by name: R8 can rename or remove it when it shrinks an Android app.
+    private static boolean hasCustomResourceMatch(Class<?> type) {
+        return type != Resource.class && type != DeviceDescriptorResource.class && type != IconResource.class
+                && type != ServiceControlResource.class && type != ServiceDescriptorResource.class
+                && type != ServiceEventCallbackResource.class && type != ServiceEventSubscriptionResource.class;
+    }
+
+    protected final Map<URI, RegistryItem<URI, Resource>> resourceItems = new ConcurrentHashMap<>();
+    private final Set<URI> customResourcePaths = ConcurrentHashMap.newKeySet();
     protected final List<Runnable> pendingExecutions = new LinkedList<>();
 
     // in the methods that acquire both locks at the same time always acquire remoteItemsLock first
@@ -112,6 +143,16 @@ public class RegistryImpl implements Registry {
     protected final ReentrantReadWriteLock localItemsLock = new ReentrantReadWriteLock(true);
     protected final RemoteItems remoteItems = new RemoteItems(this);
     protected final LocalItems localItems = new LocalItems(this);
+    // One for each of the executors, so a notification is always delivered by a thread of the executor it is meant for
+    final ListenerNotifications<RemoteDevice> remoteListenerNotifications = new ListenerNotifications<>(
+            this::isRegisteredListener, this::getRemoteDevices,
+            (listener, device) -> listener.remoteDeviceAdded(this, device),
+            (listener, device) -> listener.remoteDeviceUpdated(this, device),
+            (listener, device) -> listener.remoteDeviceRemoved(this, device));
+    final ListenerNotifications<LocalDevice> localListenerNotifications = new ListenerNotifications<>(
+            this::isRegisteredListener, this::getLocalDevices,
+            (listener, device) -> listener.localDeviceAdded(this, device), (listener, device) -> {
+            }, (listener, device) -> listener.localDeviceRemoved(this, device));
 
     // #################################################################################################
 
@@ -122,7 +163,23 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void removeListener(RegistryListener listener) {
-        registryListeners.remove(listener);
+        for (RegistryListener registered : registryListeners) {
+            if (registered.equals(listener) && registryListeners.remove(registered)) {
+                remoteListenerNotifications.forget(registered);
+                localListenerNotifications.forget(registered);
+                return;
+            }
+        }
+    }
+
+    private boolean isRegisteredListener(RegistryListener listener) {
+        // The notification state of a listener belongs to the registered instance, as in removeListener()
+        for (RegistryListener registered : getListeners()) {
+            if (registered == listener) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -158,7 +215,8 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void addDevice(LocalDevice localDevice) {
-        remoteItemsLock.readLock().lock();
+        // Write lock, a remote device claiming the UDN of the local device is removed
+        remoteItemsLock.writeLock().lock();
         try {
             localItemsLock.writeLock().lock();
             try {
@@ -167,13 +225,14 @@ public class RegistryImpl implements Registry {
                 localItemsLock.writeLock().unlock();
             }
         } finally {
-            remoteItemsLock.readLock().unlock();
+            remoteItemsLock.writeLock().unlock();
         }
     }
 
     @Override
     public void addDevice(LocalDevice localDevice, DiscoveryOptions options) {
-        remoteItemsLock.readLock().lock();
+        // Write lock, a remote device claiming the UDN of the local device is removed
+        remoteItemsLock.writeLock().lock();
         try {
             localItemsLock.writeLock().lock();
             try {
@@ -182,7 +241,7 @@ public class RegistryImpl implements Registry {
                 localItemsLock.writeLock().unlock();
             }
         } finally {
-            remoteItemsLock.readLock().unlock();
+            remoteItemsLock.writeLock().unlock();
         }
     }
 
@@ -208,11 +267,16 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void addDevice(RemoteDevice remoteDevice) {
+        addDevice(remoteDevice, 0);
+    }
+
+    @Override
+    public void addDevice(RemoteDevice remoteDevice, long descriptorSize) {
         remoteItemsLock.writeLock().lock();
         try {
             localItemsLock.readLock().lock();
             try {
-                remoteItems.add(remoteDevice);
+                remoteItems.add(remoteDevice, descriptorSize);
             } finally {
                 localItemsLock.readLock().unlock();
             }
@@ -422,13 +486,11 @@ public class RegistryImpl implements Registry {
             throw new IllegalArgumentException("Resource URI can not be absolute, only path and query:" + pathQuery);
         }
 
-        // Note: Uses field access on resourceItems for performance reasons
+        // Note: Looks up resourceItems by key for performance reasons, remote devices register a resource per service
 
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
-            Resource resource = resourceItem.getItem();
-            if (resource.matches(pathQuery)) {
-                return resource;
-            }
+        Resource resource = findMatchingResource(pathQuery);
+        if (resource != null) {
+            return resource;
         }
 
         // TODO: UPNP VIOLATION: Fuppes on my ReadyNAS thinks it's a cool idea to add a slash at the end of the callback
@@ -437,15 +499,24 @@ public class RegistryImpl implements Registry {
         if (pathQuery.getPath().endsWith("/")) {
             URI pathQueryWithoutSlash = URI
                     .create(pathQuery.toString().substring(0, pathQuery.toString().length() - 1));
+            return findMatchingResource(pathQueryWithoutSlash);
+        }
+        return null;
+    }
 
-            for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
-                Resource resource = resourceItem.getItem();
-                if (resource.matches(pathQueryWithoutSlash)) {
-                    return resource;
-                }
-            }
+    private Resource findMatchingResource(URI pathQuery) {
+        RegistryItem<URI, Resource> exact = resourceItems.get(pathQuery);
+        if (exact != null && exact.getItem().matches(pathQuery)) {
+            return exact.getItem();
         }
 
+        // Only explicitly registered custom resource classes can choose to match an alias.
+        for (URI path : customResourcePaths) {
+            RegistryItem<URI, Resource> candidate = resourceItems.get(path);
+            if (candidate != null && candidate != exact && candidate.getItem().matches(pathQuery)) {
+                return candidate.getItem();
+            }
+        }
         return null;
     }
 
@@ -462,7 +533,7 @@ public class RegistryImpl implements Registry {
     public Collection<Resource> getResources() {
         Collection<Resource> s = new HashSet<>(resourceItems.size());
 
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+        for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
             s.add(resourceItem.getItem());
         }
         return s;
@@ -471,7 +542,7 @@ public class RegistryImpl implements Registry {
     @Override
     public <T extends Resource> Collection<T> getResources(Class<T> resourceType) {
         Collection<T> s = new HashSet<>(resourceItems.size());
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+        for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
             if (resourceType.isAssignableFrom(resourceItem.getItem().getClass())) {
                 s.add((T) resourceItem.getItem());
             }
@@ -486,15 +557,26 @@ public class RegistryImpl implements Registry {
 
     @Override
     public void addResource(Resource resource, int maxAgeSeconds) {
-        RegistryItem resourceItem = new RegistryItem(resource.getPathQuery(), resource, maxAgeSeconds);
-
-        resourceItems.remove(resourceItem);
-        resourceItems.add(resourceItem);
+        URI path = resource.getPathQuery();
+        RegistryItem<URI, Resource> item = new RegistryItem<>(path, resource, maxAgeSeconds);
+        boolean customMatcher = hasCustomResourceMatch(resource.getClass());
+        synchronized (resourceItems) {
+            resourceItems.put(path, item);
+            if (customMatcher) {
+                customResourcePaths.add(path);
+            } else {
+                customResourcePaths.remove(path);
+            }
+        }
     }
 
     @Override
     public boolean removeResource(Resource resource) {
-        return resourceItems.remove(new RegistryItem<>(resource.getPathQuery()));
+        synchronized (resourceItems) {
+            URI path = resource.getPathQuery();
+            customResourcePaths.remove(path);
+            return resourceItems.remove(path) != null;
+        }
     }
 
     // #################################################################################################
@@ -516,6 +598,16 @@ public class RegistryImpl implements Registry {
             return localItems.getSubscription(subscriptionId);
         } finally {
             localItemsLock.readLock().unlock();
+        }
+    }
+
+    @Override
+    public boolean addLocalSubscriptionIfCapacity(LocalGENASubscription subscription, int maxCount) {
+        localItemsLock.writeLock().lock();
+        try {
+            return localItems.getSubscriptionItems().size() < maxCount && localItems.addSubscription(subscription);
+        } finally {
+            localItemsLock.writeLock().unlock();
         }
     }
 
@@ -544,6 +636,53 @@ public class RegistryImpl implements Registry {
         remoteItemsLock.writeLock().lock();
         try {
             remoteItems.addSubscription(subscription);
+        } finally {
+            remoteItemsLock.writeLock().unlock();
+        }
+    }
+
+    @Override
+    public boolean addRemoteSubscriptionIfDevicePresent(RemoteGENASubscription subscription) {
+        remoteItemsLock.writeLock().lock();
+        try {
+            // The device might have been removed while the subscription request was outstanding, nothing
+            // would remove (or deliver an event to) its subscription then
+            RemoteService service = subscription.getService();
+            RemoteDevice root = service.getDevice().getRoot();
+            RemoteDevice registered = remoteItems.get(root.getIdentity().getUdn(), true);
+            if (registered != root && (registered == null || !registered.isSameRegistration(root)
+                    || !hasUnchangedSubscriptionEndpoint(registered, service))) {
+                return false;
+            }
+            return remoteItems.addSubscription(subscription);
+        } finally {
+            remoteItemsLock.writeLock().unlock();
+        }
+    }
+
+    boolean hasUnchangedSubscriptionEndpoint(RemoteDevice registered, RemoteService original) {
+        RemoteDevice owner = registered.findDevice(original.getDevice().getIdentity().getUdn());
+        if (owner == null) {
+            return false;
+        }
+        for (RemoteService service : owner.getServices()) {
+            if (service != null && service.getServiceId().equals(original.getServiceId())
+                    && service.getServiceType().equals(original.getServiceType())) {
+                try {
+                    return owner.normalizeURI(service.getEventSubscriptionURI()).toExternalForm().equals(
+                            original.getDevice().normalizeURI(original.getEventSubscriptionURI()).toExternalForm());
+                } catch (IllegalArgumentException e) {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
+    boolean removeRemoteSubscriptionIfCurrent(RegistryItem<String, RemoteGENASubscription> expected) {
+        remoteItemsLock.writeLock().lock();
+        try {
+            return remoteItems.removeSubscriptionIfCurrent(expected);
         } finally {
             remoteItemsLock.writeLock().unlock();
         }
@@ -615,7 +754,7 @@ public class RegistryImpl implements Registry {
             listener.beforeShutdown(this);
         }
 
-        for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+        for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
             resourceItem.getItem().shutdown();
         }
 
@@ -626,11 +765,28 @@ public class RegistryImpl implements Registry {
             remoteItemsLock.writeLock().unlock();
         }
 
+        List<LocalGENASubscription> localSubscriptions = new ArrayList<>();
         localItemsLock.writeLock().lock();
         try {
+            for (RegistryItem<String, LocalGENASubscription> item : localItems.getSubscriptionItems()) {
+                localSubscriptions.add(item.getItem());
+            }
             localItems.shutdown();
         } finally {
             localItemsLock.writeLock().unlock();
+        }
+
+        // End the incoming subscriptions, this removes them as listeners from their service. The service belongs to
+        // the application and outlives this registry, it might be published again on another UPnP stack. Not on an
+        // executor as they are shut down next, and not while holding the lock as ended() can be application code.
+        logger.trace("Ending all incoming subscriptions to local devices during shutdown");
+        for (LocalGENASubscription localSubscription : localSubscriptions) {
+            try {
+                localSubscription.end(CancelReason.DEVICE_WAS_REMOVED);
+            } catch (RuntimeException e) {
+                logger.warn("Failed to end local subscription during shutdown: {}",
+                        localSubscription.getSubscriptionId(), e);
+            }
         }
 
         for (RegistryListener listener : registryListeners) {
@@ -667,10 +823,11 @@ public class RegistryImpl implements Registry {
                     remoteItemsLock.writeLock().unlock();
                 }
 
-                registryMaintainer = createRegistryMaintainer();
-                if (registryMaintainer != null) {
-                    getConfiguration().getRegistryMaintainerExecutor().execute(registryMaintainer);
+                RegistryMaintainer nextMaintainer = createRegistryMaintainer();
+                if (nextMaintainer != null) {
+                    getConfiguration().getRegistryMaintainerExecutor().execute(nextMaintainer);
                 }
+                registryMaintainer = nextMaintainer;
             }
         }
     }
@@ -689,18 +846,21 @@ public class RegistryImpl implements Registry {
         logger.trace("Maintaining registry...");
 
         // Remove expired resources
-        Iterator<RegistryItem<URI, Resource>> it = resourceItems.iterator();
-        while (it.hasNext()) {
-            RegistryItem<URI, Resource> item = it.next();
+        for (RegistryItem<URI, Resource> item : resourceItems.values()) {
             if (item.getExpirationDetails().hasExpired()) {
-                logger.trace("Removing expired resource: {}", item);
-                it.remove();
+                synchronized (resourceItems) {
+                    if (resourceItems.get(item.getKey()) == item) {
+                        logger.trace("Removing expired resource: {}", item);
+                        resourceItems.remove(item.getKey());
+                        customResourcePaths.remove(item.getKey());
+                    }
+                }
             }
         }
 
         // Let each resource do its own maintenance
         synchronized (pendingExecutions) {
-            for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+            for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
                 resourceItem.getItem().maintain(pendingExecutions, resourceItem.getExpirationDetails());
             }
         }
@@ -777,7 +937,7 @@ public class RegistryImpl implements Registry {
             logger.trace(
                     "====================================  RESOURCES  ================================================");
 
-            for (RegistryItem<URI, Resource> resourceItem : resourceItems) {
+            for (RegistryItem<URI, Resource> resourceItem : resourceItems.values()) {
                 logger.trace(resourceItem.toString());
             }
 
@@ -790,7 +950,9 @@ public class RegistryImpl implements Registry {
     @Override
     public void registerPendingRemoteSubscription(RemoteGENASubscription subscription) {
         synchronized (pendingSubscriptionsLock) {
-            pendingSubscriptionsLock.add(subscription);
+            if (pendingSubscriptionsLock.add(subscription)) {
+                pendingSubscriptionsByService.merge(subscription.getService().getReference(), 1, Integer::sum);
+            }
         }
     }
 
@@ -798,6 +960,8 @@ public class RegistryImpl implements Registry {
     public void unregisterPendingRemoteSubscription(RemoteGENASubscription subscription) {
         synchronized (pendingSubscriptionsLock) {
             if (pendingSubscriptionsLock.remove(subscription)) {
+                pendingSubscriptionsByService.computeIfPresent(subscription.getService().getReference(),
+                        (service, count) -> count == 1 ? null : count - 1);
                 pendingSubscriptionsLock.notifyAll();
             }
         }
@@ -805,22 +969,67 @@ public class RegistryImpl implements Registry {
 
     @Override
     public RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId) {
+        return getWaitRemoteSubscription(subscriptionId, null);
+    }
+
+    @Override
+    public RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId, RemoteService service) {
+        ServiceReference reference = service == null ? null : service.getReference();
         synchronized (pendingSubscriptionsLock) {
-            do {
-                RemoteGENASubscription subscription = getRemoteSubscription(subscriptionId);
-                if (subscription != null) {
-                    return subscription;
-                }
-                if (!pendingSubscriptionsLock.isEmpty()) {
-                    try {
-                        logger.trace(
-                                "Subscription not found, waiting for pending subscription procedure to terminate.");
-                        pendingSubscriptionsLock.wait();
-                    } catch (InterruptedException e) {
+            RemoteGENASubscription subscription = getRemoteSubscription(subscriptionId);
+            if (subscription != null) {
+                return reference == null || reference.equals(subscription.getService().getReference()) ? subscription
+                        : null;
+            }
+            // An event may wait only for pending subscriptions to its own callback service, and only a few events
+            // per pending subscription. The caller uses hasPendingRemoteSubscription() to tell an event that could
+            // not wait, or not long enough, from an event with an invalid subscription identifier.
+            if (pendingSubscriptionWaiters.getOrDefault(reference, 0) >= PENDING_EVENT_WAITERS_PER_SUBSCRIPTION
+                    * getPendingSubscriptionCount(reference)) {
+                return null;
+            }
+            pendingSubscriptionWaiters.merge(reference, 1, Integer::sum);
+            long deadline = System.nanoTime() + getPendingEventWaitNanos();
+            try {
+                while (getPendingSubscriptionCount(reference) > 0) {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(pendingSubscriptionsLock, remaining);
+                    subscription = getRemoteSubscription(subscriptionId);
+                    if (subscription != null) {
+                        return reference == null || reference.equals(subscription.getService().getReference())
+                                ? subscription
+                                : null;
                     }
                 }
-            } while (!pendingSubscriptionsLock.isEmpty());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pendingSubscriptionWaiters.computeIfPresent(reference, (key, count) -> count == 1 ? null : count - 1);
+            }
+            return null;
         }
-        return null;
+    }
+
+    @Override
+    public boolean hasPendingRemoteSubscription(RemoteService service) {
+        synchronized (pendingSubscriptionsLock) {
+            return getPendingSubscriptionCount(service == null ? null : service.getReference()) > 0;
+        }
+    }
+
+    /**
+     * @return The time in nanoseconds an event with an unknown subscription identifier waits at most for the pending
+     *         subscription procedures of its service.
+     */
+    protected long getPendingEventWaitNanos() {
+        return PENDING_EVENT_WAIT_NANOS;
+    }
+
+    private int getPendingSubscriptionCount(ServiceReference service) {
+        return service == null ? pendingSubscriptionsLock.size()
+                : pendingSubscriptionsByService.getOrDefault(service, 0);
     }
 }

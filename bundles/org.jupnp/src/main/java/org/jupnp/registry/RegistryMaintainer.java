@@ -44,12 +44,22 @@ public class RegistryMaintainer implements Runnable {
 
     @Override
     public void run() {
-        stopped = false;
+        // Never reset the stopped status here: stop() may be called while this is still queued in the executor
         logger.trace("Running registry maintenance loop every milliseconds: {}", sleepIntervalMillis);
         while (!stopped) {
 
             try {
                 registry.maintain();
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // Keep maintaining the registry after a transient failure or memory pressure.
+                try {
+                    logger.warn("Registry maintenance failed, trying again in {} milliseconds", sleepIntervalMillis, e);
+                } catch (OutOfMemoryError ignored) {
+                    // Logging allocates, too
+                }
+            }
+
+            try {
                 Thread.sleep(sleepIntervalMillis);
             } catch (InterruptedException e) {
                 stopped = true;

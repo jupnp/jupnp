@@ -25,6 +25,7 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jetty.http.DateGenerator;
 import org.eclipse.jetty.http.HttpField;
@@ -32,7 +33,6 @@ import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.util.Callback;
-import org.eclipse.jetty.util.FutureCallback;
 import org.jupnp.model.message.Connection;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
@@ -57,17 +57,37 @@ public class Jetty12UpnpStream extends UpnpStream {
     protected final Request request;
     protected final Response response;
     protected final Callback callback;
+    private final byte[] requestBody;
+    private boolean responsePending;
+
+    // Either run() or rejected() claims the exchange and completes the callback.
+    private final AtomicBoolean started = new AtomicBoolean();
 
     protected Jetty12UpnpStream(ProtocolFactory protocolFactory, Request request, Response response,
             Callback callback) {
+        this(protocolFactory, request, response, callback, null);
+    }
+
+    /**
+     * @param requestBody the request body if it has already been read, otherwise <code>null</code> to read it from
+     *            the request when this stream runs
+     */
+    Jetty12UpnpStream(ProtocolFactory protocolFactory, Request request, Response response, Callback callback,
+            byte[] requestBody) {
         super(protocolFactory);
         this.request = request;
         this.response = response;
         this.callback = callback;
+        this.requestBody = requestBody;
     }
 
     @Override
     public void run() {
+        if (!started.compareAndSet(false, true)) {
+            logger.debug("Exchange has already been failed, not processing stream: {}", this);
+            return;
+        }
+
         try {
             StreamRequestMessage requestMessage = readRequestMessage();
             logger.trace("Processing new request message: {}", requestMessage);
@@ -77,6 +97,9 @@ public class Jetty12UpnpStream extends UpnpStream {
             if (responseMessage != null) {
                 logger.trace("Preparing HTTP response message: {}", responseMessage);
                 writeResponseMessage(responseMessage);
+                if (responsePending) {
+                    return;
+                }
             } else {
                 // If it's null, it's 404
                 logger.trace("Sending HTTP response status: {}", HttpURLConnection.HTTP_NOT_FOUND);
@@ -85,10 +108,30 @@ public class Jetty12UpnpStream extends UpnpStream {
 
             callback.succeeded();
             responseSent(responseMessage);
-        } catch (Exception e) {
-            logger.info("Exception occurred during UPnP stream processing", e);
-            responseException(e);
-            callback.failed(e);
+        } catch (Throwable t) {
+            // Nothing else completes a started exchange, not even an idle timeout, so complete it for an Error as well.
+            // Complete it first, so that Jetty releases the connection even if logging fails. Jetty ignores this if
+            // the callback has already succeeded.
+            callback.failed(t);
+            logger.info("Exception occurred during UPnP stream processing", t);
+            responseException(t);
+            if (t instanceof Error error) {
+                throw error;
+            }
+        }
+    }
+
+    /**
+     * Fails the exchange if this stream has not been run yet, because the router dropped it or because it is still
+     * waiting for a thread. A stream that is running completes the exchange itself.
+     *
+     * @param failure The failure of the request as reported by Jetty, e.g. the idle timeout of its connection.
+     */
+    @Override
+    public void rejected(Throwable failure) {
+        if (started.compareAndSet(false, true)) {
+            logger.debug("Stream {} has not been run, failing exchange: {}", this, failure.toString());
+            callback.failed(failure);
         }
     }
 
@@ -123,12 +166,15 @@ public class Jetty12UpnpStream extends UpnpStream {
 
         // Body
         byte[] bodyBytes;
-        if (UpnpRequest.Method.GET.getHttpName().equals(requestMethod)) {
+        if (requestBody != null) {
+            // Collected by Jetty12ServerContainer's handler before it handed the request to the router
+            bodyBytes = requestBody;
+        } else if (UpnpRequest.Method.GET.getHttpName().equals(requestMethod)) {
             // No body expected for a GET request
             bodyBytes = new byte[0];
         } else {
             try (InputStream is = Request.asInputStream(request)) {
-                bodyBytes = IO.readAllBytes(is);
+                bodyBytes = IO.readAllBytes(is, MAX_REQUEST_BODY_SIZE);
             }
         }
         logger.trace("Reading request body bytes: {}", bodyBytes.length);
@@ -165,9 +211,23 @@ public class Jetty12UpnpStream extends UpnpStream {
 
         if (responseBodyBytes != null && responseBodyBytes.length > 0) {
             logger.trace("Response message has body, writing bytes to stream...");
-            FutureCallback writeCallback = new FutureCallback();
-            response.write(true, ByteBuffer.wrap(responseBodyBytes), writeCallback);
-            writeCallback.get();
+            // Don't wait on the calling thread until the client has read the body: that thread belongs to an
+            // executor the whole UPnP stack shares, and how long the write takes is up to the client.
+            response.write(true, ByteBuffer.wrap(responseBodyBytes), new Callback() {
+                @Override
+                public void succeeded() {
+                    callback.succeeded();
+                    responseSent(responseMessage);
+                }
+
+                @Override
+                public void failed(Throwable t) {
+                    logger.info("Exception occurred while writing the response body", t);
+                    responseException(t);
+                    callback.failed(t);
+                }
+            });
+            responsePending = true;
         }
     }
 

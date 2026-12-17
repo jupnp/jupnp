@@ -21,7 +21,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -81,6 +84,8 @@ public abstract class StreamServerClientTest {
                 lastExecutedServerProtocol = new CheckAliveResponse(requestMessage);
             } else if (path.endsWith(CheckAliveLongResponse.PATH)) {
                 lastExecutedServerProtocol = new CheckAliveLongResponse(requestMessage);
+            } else if (path.endsWith(RedirectResponse.PATH)) {
+                lastExecutedServerProtocol = new RedirectResponse(requestMessage);
             } else {
                 throw new ProtocolCreationException("Invalid test path: " + path);
             }
@@ -150,6 +155,23 @@ public abstract class StreamServerClientTest {
         assertEquals(responseMessage.getOperation().getStatusCode(), 404);
         assertFalse(responseMessage.hasBody());
         assertFalse(lastExecutedServerProtocol.isComplete);
+    }
+
+    @Test
+    void headerNameInDifferentCases() throws Exception {
+        String request = "GET " + OKEmptyResponse.PATH + " HTTP/1.1\r\n" + "Host: " + TEST_HOST + ":" + TEST_PORT
+                + "\r\n" + "Connection: close\r\n" + "X-Test: a\r\n" + "x-test: b\r\n" + "X-TEST: c\r\n" + "\r\n";
+        try (Socket socket = new Socket(TEST_HOST, TEST_PORT)) {
+            socket.setSoTimeout((int) clientTimeoutMillis);
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            socket.getInputStream().readAllBytes();
+        }
+
+        assertNotNull(lastExecutedServerProtocol, "lastExecutedServerProtocol");
+        assertTrue(lastExecutedServerProtocol.isComplete);
+        // Every header line must be stored exactly once, regardless of the case of its name
+        assertEquals(List.of("a", "b", "c"), lastExecutedServerProtocol.getInputMessage().getHeaders().get("X-Test"));
     }
 
     @Test
@@ -238,6 +260,20 @@ public abstract class StreamServerClientTest {
     @ValueSource(strings = { "", "http:///", "http:///descriptor.xml", "http://:8081/descriptor.xml" })
     void returnNullForInvalidURI(String uri) throws Exception {
         assertNull(client.sendRequest(createRequestMessage(new URI(uri))));
+    }
+
+    @Test
+    void notifyIsNotRedirected() throws Exception {
+        // A GENA event must only reach the callback URL validated at subscription time, so the
+        // redirect answered by the callback must be returned to the caller instead of being followed
+        StreamRequestMessage requestMessage = new StreamRequestMessage(UpnpRequest.Method.NOTIFY,
+                URI.create("http://" + TEST_HOST + ":" + TEST_PORT + RedirectResponse.PATH), "<e:propertyset/>");
+        StreamResponseMessage responseMessage = client.sendRequest(requestMessage);
+        assertNotNull(responseMessage, "responseMessage");
+        assertNotNull(responseMessage.getOperation(), "responseMessage.getOperation()");
+        assertEquals(responseMessage.getOperation().getStatusCode(), 307);
+        assertTrue(lastExecutedServerProtocol instanceof RedirectResponse);
+        assertTrue(lastExecutedServerProtocol.isComplete);
     }
 
     protected StreamRequestMessage createRequestMessage(String path) {
@@ -404,6 +440,25 @@ public abstract class StreamServerClientTest {
             }
             isComplete = true;
             return new StreamResponseMessage(UpnpResponse.Status.OK);
+        }
+    }
+
+    public static class RedirectResponse extends TestProtocol {
+
+        public static final String PATH = "/redirect";
+
+        public RedirectResponse(StreamRequestMessage inputMessage) {
+            super(inputMessage);
+        }
+
+        @Override
+        protected StreamResponseMessage executeSync() {
+            isComplete = true;
+            StreamResponseMessage responseMessage = new StreamResponseMessage(
+                    new UpnpResponse(307, "Temporary Redirect"));
+            responseMessage.getHeaders().add("Location",
+                    "http://" + TEST_HOST + ":" + TEST_PORT + OKEmptyResponse.PATH);
+            return responseMessage;
         }
     }
 }

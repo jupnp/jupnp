@@ -28,6 +28,7 @@ import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
+import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.meta.Service;
 import org.jupnp.model.resource.Resource;
 import org.jupnp.model.types.DeviceType;
@@ -223,6 +224,19 @@ public interface Registry {
     void addDevice(RemoteDevice remoteDevice) throws RegistrationException;
 
     /**
+     * Called internally by the UPnP discovery protocol, with the size of the descriptors the device has been described
+     * with. It counts towards {@link UpnpServiceConfiguration#getRemoteDescriptorsMaxSize()}, a device added with
+     * {@link #addDevice(RemoteDevice)} counts as 0. The default ignores the size, for compatibility with custom
+     * registries.
+     *
+     * @throws RegistrationException If a conflict with an already registered device was detected, or if the
+     *             registry holds as many remote devices or descriptors as it may.
+     */
+    default void addDevice(RemoteDevice remoteDevice, long descriptorSize) throws RegistrationException {
+        addDevice(remoteDevice);
+    }
+
+    /**
      * Called internally by the UPnP discovery protocol.
      */
     boolean update(RemoteDeviceIdentity rdIdentity);
@@ -381,6 +395,17 @@ public interface Registry {
     LocalGENASubscription getLocalSubscription(String subscriptionId);
 
     /**
+     * Registers an incoming subscription if the registry has capacity. Registries that bound subscription
+     * capacity must check and add atomically. The default preserves compatibility for custom registries.
+     *
+     * @return Whether the subscription was registered.
+     */
+    default boolean addLocalSubscriptionIfCapacity(LocalGENASubscription subscription, int maxCount) {
+        addLocalSubscription(subscription);
+        return true;
+    }
+
+    /**
      * Called internally by the UPnP stack, during GENA protocol execution.
      */
     boolean updateLocalSubscription(LocalGENASubscription subscription);
@@ -394,6 +419,29 @@ public interface Registry {
      * Called internally by the UPnP stack, during GENA protocol execution.
      */
     void addRemoteSubscription(RemoteGENASubscription subscription);
+
+    /**
+     * Called internally by the UPnP stack, during GENA protocol execution.
+     * <p>
+     * Outgoing subscriptions are removed together with the remote device of their service. A subscription
+     * is therefore only added if that device is (still) registered.
+     * </p>
+     * <p>
+     * Implementations that allow concurrent registry access should override this method to check device identity,
+     * check subscription ID availability and add the subscription atomically.
+     * </p>
+     *
+     * @return <tt>false</tt> if the original device is no longer registered or the subscription ID is in use.
+     */
+    default boolean addRemoteSubscriptionIfDevicePresent(RemoteGENASubscription subscription) {
+        RemoteDevice device = subscription.getService().getDevice().getRoot();
+        if (getRemoteDevice(device.getIdentity().getUdn(), true) != device
+                || getRemoteSubscription(subscription.getSubscriptionId()) != null) {
+            return false;
+        }
+        addRemoteSubscription(subscription);
+        return true;
+    }
 
     /**
      * Called internally by the UPnP stack, during GENA protocol execution.
@@ -430,14 +478,40 @@ public interface Registry {
     void unregisterPendingRemoteSubscription(RemoteGENASubscription subscription);
 
     /**
-     * Called internally by the UPnP stack, during GENA protocol execution.
-     * <p>
-     * Get a remote subscription from its subscriptionId. If the subscription can't be found,
-     * wait for one of pending remote subscription procedures to terminate, until the subscription
-     * has been found or until there are no more pending subscription procedures.
-     * </p>
+     * Finds an established remote subscription, possibly waiting briefly for a pending subscription.
+     *
+     * @return the subscription or <code>null</code> if it could not be found.
      */
     RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId);
+
+    /**
+     * Finds a remote subscription for the service associated with an event callback resource.
+     * Implementations can limit waiting to pending subscriptions for that service.
+     * <p>
+     * Like the callback path, a service is identified by its {@link Service#getReference()}, the UDN of its device
+     * and its service ID. The subscription can refer to another instance of the service.
+     * </p>
+     */
+    default RemoteGENASubscription getWaitRemoteSubscription(String subscriptionId, RemoteService service) {
+        RemoteGENASubscription subscription = getWaitRemoteSubscription(subscriptionId);
+        return subscription != null && service != null
+                && service.getReference().equals(subscription.getService().getReference()) ? subscription : null;
+    }
+
+    /**
+     * Called internally by the UPnP stack, during GENA protocol execution.
+     * <p>
+     * An event whose subscription was not found by {@link #getWaitRemoteSubscription(String, RemoteService)} might
+     * still be the initial event of a subscription which is being established: the lookup can give up waiting before
+     * the subscription procedure has terminated. The subscription identifier of such an event is not known to be
+     * invalid.
+     * </p>
+     *
+     * @return <code>true</code> if a subscription procedure for the given service is executing.
+     */
+    default boolean hasPendingRemoteSubscription(RemoteService service) {
+        return false;
+    }
 
     // #################################################################################################
 

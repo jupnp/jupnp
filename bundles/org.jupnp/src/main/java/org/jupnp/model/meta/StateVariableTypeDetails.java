@@ -22,6 +22,7 @@ import java.util.List;
 import org.jupnp.model.Validatable;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.types.Datatype;
+import org.jupnp.model.types.UnsignedVariableInteger;
 import org.jupnp.util.SpecificationViolationReporter;
 
 /**
@@ -36,6 +37,7 @@ public class StateVariableTypeDetails implements Validatable {
     private final String defaultValue;
     private final String[] allowedValues;
     private final StateVariableAllowedValueRange allowedValueRange;
+    private final boolean enforceAllowedValues;
 
     public StateVariableTypeDetails(Datatype datatype) {
         this(datatype, null, null, null);
@@ -47,10 +49,16 @@ public class StateVariableTypeDetails implements Validatable {
 
     public StateVariableTypeDetails(Datatype datatype, String defaultValue, String[] allowedValues,
             StateVariableAllowedValueRange allowedValueRange) {
+        this(datatype, defaultValue, allowedValues, allowedValueRange, true);
+    }
+
+    public StateVariableTypeDetails(Datatype datatype, String defaultValue, String[] allowedValues,
+            StateVariableAllowedValueRange allowedValueRange, boolean enforceAllowedValues) {
         this.datatype = datatype;
         this.defaultValue = defaultValue;
         this.allowedValues = allowedValues;
         this.allowedValueRange = allowedValueRange;
+        this.enforceAllowedValues = enforceAllowedValues;
     }
 
     public Datatype getDatatype() {
@@ -73,6 +81,44 @@ public class StateVariableTypeDetails implements Validatable {
 
     public StateVariableAllowedValueRange getAllowedValueRange() {
         return allowedValueRange;
+    }
+
+    /**
+     * Whether to enforce the allowed values or range on incoming SOAP arguments.
+     */
+    public boolean shouldEnforceAllowedValues() {
+        return enforceAllowedValues;
+    }
+
+    /**
+     * Checks a value against the allowed value list or the allowed value range, if any.
+     * <p>
+     * For a range, this check enforces the minimum and maximum. It does not check alignment to the step.
+     * </p>
+     *
+     * @param value The value to check, as converted by the {@link Datatype} of this state variable.
+     * @return <code>true</code> if the value is allowed or if there is no restriction to check.
+     */
+    public boolean isAllowedValue(Object value) {
+        String[] allowed = getAllowedValues();
+        if (allowed != null) {
+            // StringDatatype represents an empty string as null.
+            return Arrays.asList(allowed).contains(value == null ? "" : value.toString());
+        }
+
+        if (getAllowedValueRange() != null) {
+            double number;
+            if (value instanceof UnsignedVariableInteger) {
+                number = ((UnsignedVariableInteger) value).getValue();
+            } else if (value instanceof Number) {
+                number = ((Number) value).doubleValue();
+            } else {
+                return true;
+            }
+            return number >= getAllowedValueRange().getMinimum() && number <= getAllowedValueRange().getMaximum();
+        }
+
+        return true;
     }
 
     protected boolean foundDefaultInAllowedValues(String defaultValue, String[] allowedValues) {

@@ -43,6 +43,29 @@ public abstract class BlockingServletUpnpStream extends ServletUpnpStream {
     }
 
     @Override
+    public void run() {
+        if (asyncContext.isTimedOut()) {
+            // This stream has waited for a thread until the servlet has given up waiting for it and has returned. The
+            // container reuses the request and the response object for the next request of the connection, which must
+            // not be read and answered as if it was this one.
+            logger.debug("Not processing HTTP request, the servlet has already timed out");
+            return;
+        }
+        super.run();
+    }
+
+    @Override
+    public void rejected(Throwable failure) {
+        try {
+            if (!asyncContext.isTimedOut()) {
+                getResponse().setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            }
+        } finally {
+            complete();
+        }
+    }
+
+    @Override
     protected HttpServletRequest getRequest() {
         return asyncContext.getRequest();
     }
