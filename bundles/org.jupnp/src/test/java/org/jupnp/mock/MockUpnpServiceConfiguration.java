@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -87,6 +87,15 @@ public class MockUpnpServiceConfiguration extends DefaultUpnpServiceConfiguratio
             return runnable -> new Thread(runnable).start();
         }
         return getDefaultExecutorService();
+    }
+
+    @Override
+    public ExecutorService getEventDeliveryExecutor() {
+        if (isMultiThreaded()) {
+            return super.getEventDeliveryExecutor();
+        }
+        // Like a configuration without an executor of its own for events, single threaded here
+        return getAsyncProtocolExecutor();
     }
 
     @Override

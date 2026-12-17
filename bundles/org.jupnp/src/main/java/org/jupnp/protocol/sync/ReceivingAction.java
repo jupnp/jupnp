@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -17,6 +17,7 @@ package org.jupnp.protocol.sync;
 
 import org.jupnp.UpnpService;
 import org.jupnp.model.UnsupportedDataException;
+import org.jupnp.model.action.ActionArgumentValueException;
 import org.jupnp.model.action.ActionCancelledException;
 import org.jupnp.model.action.ActionException;
 import org.jupnp.model.action.RemoteActionInvocation;
@@ -126,12 +127,15 @@ public class ReceivingAction extends ReceivingSync<StreamRequestMessage, StreamR
             responseMessage = new OutgoingActionResponseMessage(UpnpResponse.Status.INTERNAL_SERVER_ERROR);
 
         } catch (UnsupportedDataException e) {
-            logger.warn("Error reading action request XML body", e);
+            Throwable cause = Exceptions.unwrap(e);
+            if (cause instanceof ActionArgumentValueException) {
+                logger.debug("Rejected action argument: {}", cause.getMessage());
+            } else {
+                logger.warn("Error reading action request XML body", e);
+            }
 
-            invocation = new RemoteActionInvocation(
-                    Exceptions.unwrap(e) instanceof ActionException ? (ActionException) Exceptions.unwrap(e)
-                            : new ActionException(ErrorCode.ACTION_FAILED, e.getMessage()),
-                    getRemoteClientInfo());
+            invocation = new RemoteActionInvocation(cause instanceof ActionException ? (ActionException) cause
+                    : new ActionException(ErrorCode.ACTION_FAILED, e.getMessage()), getRemoteClientInfo());
             responseMessage = new OutgoingActionResponseMessage(UpnpResponse.Status.INTERNAL_SERVER_ERROR);
 
         }

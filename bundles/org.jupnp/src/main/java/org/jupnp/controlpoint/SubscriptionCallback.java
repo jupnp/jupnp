@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -157,7 +157,9 @@ public abstract class SubscriptionCallback implements Runnable {
                 @Override
                 public void ended(CancelReason reason) {
                     synchronized (SubscriptionCallback.this) {
-                        SubscriptionCallback.this.setSubscription(null);
+                        if (SubscriptionCallback.this.getSubscription() == this) {
+                            SubscriptionCallback.this.setSubscription(null);
+                        }
                         SubscriptionCallback.this.ended(this, reason, null);
                     }
                 }
@@ -178,6 +180,9 @@ public abstract class SubscriptionCallback implements Runnable {
 
             logger.trace("Notifying subscription callback of local subscription availability");
             localSubscription.establish();
+            if (getSubscription() != localSubscription) {
+                return;
+            }
 
             logger.trace("Simulating first initial event for local subscription callback, sequence: {}",
                     localSubscription.getCurrentSequence());
@@ -248,21 +253,20 @@ public abstract class SubscriptionCallback implements Runnable {
         SendingSubscribe protocol;
         try {
             protocol = getControlPoint().getProtocolFactory().createSendingSubscribe(remoteSubscription);
-        } catch (ProtocolCreationException e) {
+        } catch (ProtocolCreationException | IllegalArgumentException e) {
+            // The event subscription URL of the service is invalid or not on the device's host
             failed(subscription, null, e);
             return;
         }
         protocol.run();
     }
 
-    public synchronized void end() {
-        if (subscription == null) {
-            return;
-        }
-        if (subscription instanceof LocalGENASubscription) {
-            endLocalSubscription((LocalGENASubscription) subscription);
-        } else if (subscription instanceof RemoteGENASubscription) {
-            endRemoteSubscription((RemoteGENASubscription) subscription);
+    public void end() {
+        GENASubscription activeSubscription = getSubscription();
+        if (activeSubscription instanceof LocalGENASubscription) {
+            endLocalSubscription((LocalGENASubscription) activeSubscription);
+        } else if (activeSubscription instanceof RemoteGENASubscription) {
+            endRemoteSubscription((RemoteGENASubscription) activeSubscription);
         }
     }
 

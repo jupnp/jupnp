@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -42,6 +42,9 @@ public class UDAServiceId extends ServiceId {
     public static final Pattern BROKEN_PATTERN = Pattern
             .compile("urn:" + BROKEN_DEFAULT_NAMESPACE + ":service:(" + Constants.REGEX_ID + ")");
 
+    private static final Pattern PATTERN_VIOLATION = Pattern
+            .compile("urn:upnp-orgerviceId:urnchemas-upnp-orgervice:(" + Constants.REGEX_ID + ")");
+
     public UDAServiceId(String id) {
         super(DEFAULT_NAMESPACE, id);
     }
@@ -58,8 +61,7 @@ public class UDAServiceId extends ServiceId {
         }
 
         // TODO: UPNP VIOLATION: Handle garbage sent by Eyecon Android app
-        matcher = Pattern.compile("urn:upnp-orgerviceId:urnchemas-upnp-orgervice:(" + Constants.REGEX_ID + ")")
-                .matcher(s);
+        matcher = PATTERN_VIOLATION.matcher(s);
         if (matcher.matches()) {
             SpecificationViolationReporter.report("Recovering from Eyecon garbage: {}", s);
             return new UDAServiceId(matcher.group(1));

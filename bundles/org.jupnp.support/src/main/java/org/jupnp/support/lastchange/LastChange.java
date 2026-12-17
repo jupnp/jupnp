@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -88,6 +88,10 @@ public class LastChange {
         }
     }
 
+    /**
+     * @return The IDs of all instances of this event. The IDs of a received event are copies, changing them does not
+     *         change the instances of the event.
+     */
     public synchronized UnsignedIntegerFourBytes[] getInstanceIDs() {
         List<UnsignedIntegerFourBytes> list = new ArrayList<>();
         for (InstanceID instanceID : event.getInstanceIDs()) {

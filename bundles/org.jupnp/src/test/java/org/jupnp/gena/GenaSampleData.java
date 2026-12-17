@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -77,6 +77,12 @@ public class GenaSampleData {
         public boolean getStatus() {
             return status;
         }
+    }
+
+    @org.jupnp.binding.annotations.UpnpService(serviceId = @UpnpServiceId("RenderingControl"), serviceType = @UpnpServiceType(value = "RenderingControl", version = 1))
+    public static class LastChangeTestService {
+        @UpnpStateVariable(name = "LastChange", eventMaximumRateMilliseconds = 200)
+        private String lastChange = "Volume=5;Mute=0";
     }
 
     public enum Foo {

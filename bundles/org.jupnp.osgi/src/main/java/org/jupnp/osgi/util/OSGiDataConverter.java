@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -17,7 +17,6 @@ package org.jupnp.osgi.util;
 
 import java.net.URI;
 import java.text.SimpleDateFormat;
-import java.util.Base64;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.TimeZone;
@@ -26,18 +25,19 @@ import org.jupnp.model.types.Datatype;
 import org.jupnp.model.types.Datatype.Builtin;
 import org.jupnp.model.types.UnsignedVariableInteger;
 import org.osgi.service.upnp.UPnPLocalStateVariable;
-import org.osgi.service.upnp.UPnPStateVariable;
 
 /**
  * @author Bruce Green
  */
 public class OSGiDataConverter {
 
-    private static final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd");
-    private static final SimpleDateFormat dateTimeFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss");
-    private static final SimpleDateFormat dateTimeTZFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ");
-    private static final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss");
-    private static final SimpleDateFormat timeTZFormat = new SimpleDateFormat("HH:mm:ssZ");
+    // Only the patterns are shared: SimpleDateFormat is not thread-safe, and values are converted concurrently on the
+    // threads that handle action and event requests, so a formatter is created for each conversion.
+    private static final String DATE_FORMAT = "yyyy-MM-dd";
+    private static final String DATETIME_FORMAT = "yyyy-MM-dd'T'HH:mm:ss";
+    private static final String DATETIME_TZ_FORMAT = "yyyy-MM-dd'T'HH:mm:ssZ";
+    private static final String TIME_FORMAT = "HH:mm:ss";
+    private static final String TIME_TZ_FORMAT = "HH:mm:ssZ";
 
     /*
      * Integer ui1, ui2, i1, i2, i4, int
@@ -85,15 +85,16 @@ public class OSGiDataConverter {
     }
 
     private static boolean isByte(Builtin builtin) {
-        return builtin.equals(Builtin.BIN_HEX);
-    }
-
-    private static boolean isBase64(Builtin builtin) {
-        return builtin.equals(Builtin.BIN_BASE64);
+        return builtin.equals(Builtin.BIN_HEX) || builtin.equals(Builtin.BIN_BASE64);
     }
 
     public static Object toOSGiValue(Datatype type, Object input) {
         Object output = null;
+
+        if (type.getBuiltin() == null) {
+            // A vendor-defined datatype, there is no OSGi type for it
+            return null;
+        }
 
         if (isInteger(type.getBuiltin())) {
             output = toInteger(input);
@@ -113,8 +114,6 @@ public class OSGiDataConverter {
             output = toBoolean(input);
         } else if (isByte(type.getBuiltin())) {
             output = toByte(input);
-        } else if (isBase64(type.getBuiltin())) {
-            output = toBase64(input);
         }
 
         return output;
@@ -148,7 +147,7 @@ public class OSGiDataConverter {
         if (input instanceof Long) {
             output = (Long) input;
         } else if (input instanceof UnsignedVariableInteger) {
-            output = (long) ((UnsignedVariableInteger) input).getValue().intValue();
+            output = ((UnsignedVariableInteger) input).getValue();
         } else if (input instanceof Calendar) {
             Calendar calendar = (Calendar) input;
             output = toMilliseconds(calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE),
@@ -247,37 +246,16 @@ public class OSGiDataConverter {
 
     /*
      * byte[] bin.base64, bin.hex
+     *
+     * Base64Datatype and BinHexDatatype hold the decoded value as byte[], which is the OSGi type as well.
      */
     private static byte[] toByte(Object input) {
         byte[] output = null;
 
         if (input == null) {
             output = new byte[0];
-        } else {
-            if (input instanceof Byte[]) {
-                Byte[] Bytes = (Byte[]) input;
-                byte[] bytes = new byte[Bytes.length];
-                for (int i = 0; i < Bytes.length; i++) {
-                    bytes[i] = Bytes[i];
-                }
-                output = bytes;
-            }
-        }
-
-        return output;
-    }
-
-    private static byte[] toBase64(Object input) {
-        byte[] output = null;
-
-        if (input == null) {
-            output = toByte(input);
-        } else if (input instanceof Byte[]) {
-            output = toByte(input);
-        }
-
-        if (output != null) {
-            output = Base64.getDecoder().decode(output);
+        } else if (input instanceof byte[]) {
+            output = ((byte[]) input).clone();
         }
 
         return output;
@@ -288,38 +266,28 @@ public class OSGiDataConverter {
             Date date = (Date) value;
 
             if (type.equals(UPnPLocalStateVariable.TYPE_DATE)) {
-                value = dateFormat.format(date);
+                value = new SimpleDateFormat(DATE_FORMAT).format(date);
             } else if (type.equals(UPnPLocalStateVariable.TYPE_DATETIME)) {
-                value = dateTimeFormat.format(date);
+                value = new SimpleDateFormat(DATETIME_FORMAT).format(date);
             } else if (type.equals(UPnPLocalStateVariable.TYPE_DATETIME_TZ)) {
-                value = dateTimeTZFormat.format(date);
+                value = new SimpleDateFormat(DATETIME_TZ_FORMAT).format(date);
             }
         } else if (value instanceof Long) {
 
             if (type.equals(UPnPLocalStateVariable.TYPE_TIME)) {
                 int offset = TimeZone.getDefault().getOffset((Long) value);
                 Date date = new Date((Long) value - offset);
-                value = timeFormat.format(date);
+                value = new SimpleDateFormat(TIME_FORMAT).format(date);
             } else if (type.equals(UPnPLocalStateVariable.TYPE_TIME_TZ)) {
                 int offset = TimeZone.getDefault().getOffset((Long) value);
                 Date date = new Date((Long) value - offset);
-                value = timeTZFormat.format(date);
+                value = new SimpleDateFormat(TIME_TZ_FORMAT).format(date);
             } else {
                 value = value.toString();
             }
-        } else if (value instanceof byte[]) {
-
-            if (type.equals(UPnPStateVariable.TYPE_BIN_BASE64)) {
-                value = Base64.getEncoder().encode((byte[]) value);
-            }
-
-            byte[] bytes = (byte[]) value;
-            Byte[] Bytes = new Byte[bytes.length];
-            for (int i = 0; i < bytes.length; i++) {
-                Bytes[i] = bytes[i];
-            }
-            value = Bytes;
-        } else {
+        } else if (!(value instanceof byte[])) {
+            // A byte[] (bin.base64, bin.hex) is kept: Base64Datatype and BinHexDatatype take the decoded value as
+            // byte[] and encode it when it is written
             value = value.toString();
         }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -14,6 +14,8 @@
  * SPDX-License-Identifier: CDDL-1.0
  */
 package org.jupnp.support.model.dlna.message.header;
+
+import java.util.Arrays;
 
 import org.jupnp.model.message.header.InvalidHeaderException;
 
@@ -33,7 +35,16 @@ public class SupportedHeader extends DLNAHeader<String[]> {
             if (s.endsWith(";")) {
                 s = s.substring(0, s.length() - 1);
             }
-            setValue(s.split("\\s*,\\s*"));
+            // Split at the separator and trim: a "\\s*,\\s*" regex backtracks quadratically on long whitespace runs
+            String[] list = s.split(",");
+            for (int i = 0; i < list.length; i++) {
+                list[i] = list[i].trim();
+            }
+            int end = list.length;
+            while (end > 0 && list[end - 1].isEmpty()) {
+                end--;
+            }
+            setValue(end == list.length ? list : Arrays.copyOf(list, end));
             return;
         }
         throw new InvalidHeaderException("Invalid Supported header value: " + s);

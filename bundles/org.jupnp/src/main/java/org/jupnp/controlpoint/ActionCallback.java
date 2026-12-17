@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -142,7 +142,7 @@ public abstract class ActionCallback implements Runnable {
             // Figure out the remote URL where we'd like to send the action request to
             URL controLURL;
             try {
-                controLURL = remoteService.getDevice().normalizeURI(remoteService.getControlURI());
+                controLURL = remoteService.getDevice().normalizeServiceURI(remoteService.getControlURI());
             } catch (IllegalArgumentException e) {
                 failure(actionInvocation, null, "bad control URL: " + remoteService.getControlURI());
                 return;

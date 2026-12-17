@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -21,14 +21,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Random;
 import java.util.StringTokenizer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jupnp.QueueingThreadPoolExecutor;
+import org.jupnp.transport.spi.UpnpStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -357,6 +362,163 @@ class QueueingThreadPoolExecutorTest {
     }
 
     /**
+     * Tests that a task which does not fit into a bounded queue is reported to the caller of executeOrReject, while
+     * execute keeps discarding such a task silently.
+     */
+    @Test
+    void testExecuteOrRejectReportsFullQueue() throws InterruptedException {
+        String poolName = "testExecuteOrRejectReportsFullQueue";
+        QueueingThreadPoolExecutor pool = QueueingThreadPoolExecutor.createInstance(poolName, 1,
+                new LinkedBlockingQueue<>(1));
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch accepted = new CountDownLatch(1);
+        AtomicInteger notAccepted = new AtomicInteger();
+        try {
+            occupyThread(pool, release);
+
+            // the only thread is busy, the task takes the only place in the queue
+            pool.executeOrReject(accepted::countDown);
+            assertEquals(1, pool.getQueue().size());
+
+            assertThrows(RejectedExecutionException.class, () -> pool.executeOrReject(notAccepted::incrementAndGet));
+            pool.execute(notAccepted::incrementAndGet);
+            assertEquals(1, pool.getQueue().size());
+
+            release.countDown();
+            assertTrue(accepted.await(30, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            pool.shutdown();
+        }
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        assertEquals(0, notAccepted.get());
+    }
+
+    /**
+     * Tests that an HTTP stream which does not fit into a bounded queue is rejected, so that its client gets a response
+     * at once.
+     */
+    @Test
+    void testFullQueueRejectsStream() throws InterruptedException {
+        String poolName = "testFullQueueRejectsStream";
+        QueueingThreadPoolExecutor pool = QueueingThreadPoolExecutor.createInstance(poolName, 1,
+                new LinkedBlockingQueue<>(1));
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger executed = new AtomicInteger();
+        AtomicReference<Throwable> rejection = new AtomicReference<>();
+        UpnpStream stream = new UpnpStream(null) {
+            @Override
+            public void run() {
+                executed.incrementAndGet();
+            }
+
+            @Override
+            public void rejected(Throwable failure) {
+                rejection.set(failure);
+            }
+        };
+        try {
+            occupyThread(pool, release);
+            pool.execute(createRunnableFast());
+            assertEquals(1, pool.getQueue().size());
+
+            pool.execute(stream);
+            assertInstanceOf(RejectedExecutionException.class, rejection.get());
+        } finally {
+            release.countDown();
+            pool.shutdown();
+        }
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        assertEquals(0, executed.get());
+    }
+
+    /**
+     * Tests that a task which arrives after the shutdown is reported to the caller of executeOrReject, while execute
+     * keeps ignoring such a task silently.
+     */
+    @Test
+    void testExecuteOrRejectReportsShutdown() throws InterruptedException {
+        AtomicInteger notAccepted = new AtomicInteger();
+
+        // no task is queued, the task is rejected by the pool
+        QueueingThreadPoolExecutor idlePool = QueueingThreadPoolExecutor
+                .createInstance("testExecuteOrRejectReportsShutdownIdle", 1);
+        idlePool.shutdown();
+        assertThrows(RejectedExecutionException.class, () -> idlePool.executeOrReject(notAccepted::incrementAndGet));
+        idlePool.execute(notAccepted::incrementAndGet);
+
+        // a task is queued, the task would have to be queued as well
+        QueueingThreadPoolExecutor busyPool = QueueingThreadPoolExecutor
+                .createInstance("testExecuteOrRejectReportsShutdownBusy", 1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            occupyThread(busyPool, release);
+            busyPool.execute(createRunnableFast());
+            assertEquals(1, busyPool.getQueue().size());
+            busyPool.shutdown();
+            assertThrows(RejectedExecutionException.class,
+                    () -> busyPool.executeOrReject(notAccepted::incrementAndGet));
+            busyPool.execute(notAccepted::incrementAndGet);
+            assertEquals(1, busyPool.getQueue().size());
+        } finally {
+            release.countDown();
+        }
+        assertTrue(busyPool.awaitTermination(30, TimeUnit.SECONDS));
+        assertEquals(0, notAccepted.get());
+    }
+
+    /**
+     * Tests that a task which has been accepted by executeOrReject is not discarded when the queue thread cannot hand
+     * it over to a thread of the pool and the queue has been filled up in the meantime.
+     */
+    @Test
+    void testExecuteOrRejectKeepsAcceptedTask() throws InterruptedException {
+        String poolName = "testExecuteOrRejectKeepsAcceptedTask";
+        QueueingThreadPoolExecutor pool = QueueingThreadPoolExecutor.createInstance(poolName, 1,
+                new LinkedBlockingQueue<>(1));
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch accepted = new CountDownLatch(1);
+        CountDownLatch other = new CountDownLatch(1);
+        try {
+            occupyThread(pool, release);
+            pool.executeOrReject(accepted::countDown);
+
+            // The queue thread waits for the busy thread. Do what happens when it has taken the task from the queue
+            // for a thread that somebody else was faster to use: the pool rejects the task, which is added to the
+            // queue again.
+            Runnable task = pool.getQueue().poll();
+            assertNotNull(task);
+            pool.execute(other::countDown);
+            assertEquals(1, pool.getQueue().size());
+            pool.getRejectedExecutionHandler().rejectedExecution(task, pool);
+            assertEquals(1, pool.getQueue().size());
+
+            release.countDown();
+            assertTrue(accepted.await(30, TimeUnit.SECONDS));
+            assertTrue(other.await(30, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            pool.shutdown();
+        }
+    }
+
+    /**
+     * Keeps a thread of the pool busy until it is released.
+     */
+    private static void occupyThread(ThreadPoolExecutor pool, CountDownLatch release) throws InterruptedException {
+        CountDownLatch started = new CountDownLatch(1);
+        pool.execute(() -> {
+            started.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(started.await(30, TimeUnit.SECONDS));
+    }
+
+    /**
      * Test that interrupting queue thread does not loose tasks.
      */
     @Test
@@ -443,8 +605,10 @@ class QueueingThreadPoolExecutorTest {
         assertTrue(isQueueThreadActive(poolName));
         assertEquals(1, pool.getQueue().size());
 
-        // wait until all jobs have been processed
-        Thread.sleep(2 * 1000 + 1000);
+        // wait until all jobs have been processed -- shutdown() must not race the queue thread's handoff of the
+        // queued 5th task: QueueingRejectionHandler silently drops a task if shutdown() flips isShutdown() before
+        // the queue thread manages to dispatch it, which is what made this test flaky on slower CI hosts.
+        waitForAssert(() -> assertEquals(5, pool.getCompletedTaskCount()));
 
         pool.shutdown();
         // after shutdown all threads are down again

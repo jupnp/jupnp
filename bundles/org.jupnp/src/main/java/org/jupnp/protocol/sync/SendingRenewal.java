@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -77,6 +77,7 @@ public class SendingRenewal extends SendingSync<OutgoingRenewalRequestMessage, I
                     .execute(() -> subscription.end(CancelReason.RENEWAL_FAILED, responseMessage.getOperation()));
         } else if (!responseMessage.isValidHeaders()) {
             logger.error("Subscription renewal failed, invalid or missing (SID, Timeout) response headers");
+            getUpnpService().getRegistry().removeRemoteSubscription(subscription);
             getUpnpService().getConfiguration().getRegistryListenerExecutor()
                     .execute(() -> subscription.end(CancelReason.RENEWAL_FAILED, responseMessage.getOperation()));
         } else {

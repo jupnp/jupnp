@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -35,7 +35,9 @@ public class OutgoingSearchResponse extends OutgoingDatagramMessage<UpnpResponse
 
     public OutgoingSearchResponse(IncomingDatagramMessage request, Location location, LocalDevice device) {
 
-        super(new UpnpResponse(UpnpResponse.Status.OK), request.getSourceAddress(), request.getSourcePort());
+        super(new UpnpResponse(UpnpResponse.Status.OK), request.getSourceAddress(), request.getSourcePort(),
+                request.getLocalAddress() != null ? request.getLocalAddress()
+                        : location.getNetworkAddress().getAddress());
 
         getHeaders().add(UpnpHeader.Type.MAX_AGE, new MaxAgeHeader(device.getIdentity().getMaxAgeSeconds()));
         getHeaders().add(UpnpHeader.Type.LOCATION, new LocationHeader(location.getURL()));

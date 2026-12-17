@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -46,6 +46,12 @@ public @interface UpnpStateVariable {
     Class allowedValueProvider() default void.class;
 
     Class allowedValueRangeProvider() default void.class;
+
+    /**
+     * Whether SOAP input arguments must satisfy this state variable's allowed values or range.
+     * Set to false when the action handler validates device- or instance-specific capabilities.
+     */
+    boolean enforceAllowedValues() default true;
 
     boolean sendEvents() default true;
 

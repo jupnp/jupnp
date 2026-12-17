@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -15,6 +15,7 @@
  */
 package org.jupnp.model.meta;
 
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
@@ -37,7 +38,47 @@ import org.jupnp.util.URIUtil;
  *
  * @author Christian Bauer
  */
-public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, RemoteService> {
+public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, RemoteService>
+        implements Comparable<RemoteDevice> {
+
+    private volatile DescriptorRetry descriptorRetry;
+    private Object registration = new Object();
+
+    /** Keeps in-flight operations on an unchanged service valid during progressive descriptor hydration. */
+    public void continueRegistrationOf(RemoteDevice previous) {
+        registration = previous.registration;
+    }
+
+    public boolean isSameRegistration(RemoteDevice other) {
+        return registration == other.registration;
+    }
+
+    /**
+     * Progress through service descriptor discovery for a registered, partially described root device.
+     */
+    public static final class DescriptorRetry {
+        public final long nextAttemptNanos;
+        public final int nextServiceIndex;
+        public final int describedServices;
+
+        public DescriptorRetry(long nextAttemptNanos, int nextServiceIndex, int describedServices) {
+            this.nextAttemptNanos = nextAttemptNanos;
+            this.nextServiceIndex = nextServiceIndex;
+            this.describedServices = describedServices;
+        }
+
+        public boolean isDue(long now) {
+            return now - nextAttemptNanos >= 0;
+        }
+    }
+
+    public DescriptorRetry getDescriptorRetry() {
+        return descriptorRetry;
+    }
+
+    public void setDescriptorRetry(DescriptorRetry descriptorRetry) {
+        this.descriptorRetry = descriptorRetry;
+    }
 
     public RemoteDevice(RemoteDeviceIdentity identity) throws ValidationException {
         super(identity);
@@ -134,6 +175,57 @@ public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, Rem
         }
     }
 
+    /**
+     * Normalizes the URI of a service endpoint (SCPDURL, controlURL, eventSubURL) of this device.
+     * <p>
+     * In addition to {@link #normalizeURI(URI)}, this requires the resulting URL to be on the IP address we
+     * retrieved the device descriptor from. The descriptor is untrusted input, and an absolute service
+     * URL or a <code>URLBase</code> naming some other host would otherwise make us send SOAP actions and
+     * GENA subscriptions to a host of the device's choosing, e.g. a service only reachable from this
+     * machine.
+     * </p>
+     * <p>
+     * The device descriptor location therefore has to use an IP address, and the service URL the same IP
+     * address. A host name would be resolved again for every connection, and the HTTP clients try the other
+     * addresses of a name when connecting fails: a name resolving to the device and to a loopback address, or
+     * re-pointed later, would direct the requests elsewhere although all URLs use the same name. The addresses are
+     * compared, not their spelling, so a compressed and an expanded IPv6 address match, see
+     * {@link URIUtil#parseIPLiteral(String)}. An IPv6 address with a zone ID (e.g. <code>[fe80::1%25eth0]</code>)
+     * is not accepted: the zone names a network interface of this host, which the device can't know, and how it
+     * is interpreted depends on the platform. The port is deliberately not compared, see
+     * {@link #normalizeURI(URI)}; with the IP address fixed, another port only reaches the device itself.
+     * </p>
+     *
+     * @param relativeOrAbsoluteURI The service URI as found in the device descriptor.
+     * @return The absolute URL of the service endpoint, on the IP address of the device descriptor.
+     * @throws IllegalArgumentException If the URI can't be normalized, the device descriptor location does not use
+     *             an IP address, or the resulting URL is not on this IP address.
+     */
+    public URL normalizeServiceURI(URI relativeOrAbsoluteURI) throws IllegalArgumentException {
+        URL url = normalizeURI(relativeOrAbsoluteURI);
+        URL descriptorURL = getIdentity().getDescriptorURL();
+        InetAddress descriptorAddress = getIPAddress(descriptorURL);
+        if (descriptorAddress == null) {
+            throw new IllegalArgumentException("Service URLs are only accepted when the device descriptor location"
+                    + " uses an IP address, not a host name (" + descriptorURL + "): " + url);
+        }
+        if (!descriptorAddress.equals(getIPAddress(url))) {
+            throw new IllegalArgumentException(
+                    "Service URL is not on the IP address of the device descriptor (" + descriptorURL + "): " + url);
+        }
+        return url;
+    }
+
+    /**
+     * @return The address of a URL whose host is an IP literal without zone ID, otherwise <code>null</code>.
+     */
+    private static InetAddress getIPAddress(URL url) {
+        if (url == null || url.getHost().indexOf('%') >= 0) {
+            return null;
+        }
+        return URIUtil.parseIPLiteral(url.getHost());
+    }
+
     @Override
     public RemoteDevice newInstance(UDN udn, UDAVersion version, DeviceType type, DeviceDetails details, Icon[] icons,
             RemoteService[] services, List<RemoteDevice> embeddedDevices) throws ValidationException {
@@ -204,5 +296,19 @@ public class RemoteDevice extends Device<RemoteDeviceIdentity, RemoteDevice, Rem
     @Override
     public RemoteDevice findDevice(UDN udn) {
         return find(udn, this);
+    }
+
+    /**
+     * Orders remote devices by their UDN, consistent with {@link #equals(Object)}.
+     * <p>
+     * The UDN, and with it the {@link #hashCode()}, is chosen by the remote device. Hash-based collections use this
+     * ordering for devices with the same hash code, so that adding or finding a device does not have to compare it
+     * with every other device that was given a colliding UDN.
+     * </p>
+     */
+    @Override
+    public int compareTo(RemoteDevice other) {
+        return getIdentity().getUdn().getIdentifierString()
+                .compareTo(other.getIdentity().getUdn().getIdentifierString());
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011-2025 4th Line GmbH, Switzerland and others
+ * Copyright (C) 2011-2026 4th Line GmbH, Switzerland and others
  *
  * The contents of this file are subject to the terms of the
  * Common Development and Distribution License Version 1 or later
@@ -45,7 +45,8 @@ class InvalidActionXMLProcessingTest {
     static String[][] getInvalidXMLFile() {
         return new String[][] { { "/invalidxml/control/request_missing_envelope.xml" },
                 { "/invalidxml/control/request_missing_action_namespace.xml" },
-                { "/invalidxml/control/request_invalid_action_namespace.xml" }, };
+                { "/invalidxml/control/request_invalid_action_namespace.xml" },
+                { "/invalidxml/control/request_doctype.xml" }, };
     }
 
     static String[][] getInvalidRecoverableXMLFile() {
