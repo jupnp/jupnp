@@ -147,25 +147,26 @@ public class UpnpHeaders extends Headers {
             parseHeaders();
         }
         List<UpnpHeader> headers = parsedHeaders.get(type);
-        if (headers == null || headers.isEmpty())
+        if (headers == null || headers.isEmpty()) {
             return EMPTY_HEADERS;
-
-        // use EMPTY_HEADERS to trigger a new array is created
+        }
+        // EMPTY_HEADERS is too small for the elements, so this always returns a new array
         return headers.toArray(EMPTY_HEADERS);
     }
 
     public UpnpHeader getFirstHeader(UpnpHeader.Type type) {
         List<UpnpHeader> headers = get(type);
-        if (headers == null || headers.isEmpty())
+        if (headers == null || headers.isEmpty()) {
             return null;
-
+        }
         return headers.get(0);
     }
 
     public <H extends UpnpHeader> H getFirstHeader(UpnpHeader.Type type, Class<H> subtype) {
         List<UpnpHeader> headers = get(type);
-        if (headers == null || headers.isEmpty())
+        if (headers == null || headers.isEmpty()) {
             return null;
+        }
 
         for (UpnpHeader header : headers) {
             if (subtype.isAssignableFrom(header.getClass())) {

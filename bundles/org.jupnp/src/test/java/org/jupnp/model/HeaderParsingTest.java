@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.jupnp.model.message.StreamRequestMessage;
+import org.jupnp.model.message.UpnpHeaders;
 import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.header.*;
@@ -90,6 +91,25 @@ class HeaderParsingTest {
                 Arguments.of(UpnpHeader.Type.ST, device, DeviceTypeHeader.class),
                 Arguments.of(UpnpHeader.Type.ST, service, ServiceTypeHeader.class),
                 Arguments.of(UpnpHeader.Type.ST, udn, UDNHeader.class));
+    }
+
+    @Test
+    void headersAreReturnedByType() {
+        UpnpHeaders headers = new UpnpHeaders();
+        headers.add("ST", "ssdp:all");
+        headers.add("ST", "upnp:rootdevice");
+
+        assertInstanceOf(STAllHeader.class, headers.getFirstHeader(UpnpHeader.Type.ST));
+        assertInstanceOf(RootDeviceHeader.class, headers.getFirstHeader(UpnpHeader.Type.ST, RootDeviceHeader.class));
+        assertNull(headers.getFirstHeader(UpnpHeader.Type.ST, UDNHeader.class));
+        assertNull(headers.getFirstHeader(UpnpHeader.Type.NT));
+        assertNull(headers.getFirstHeader(UpnpHeader.Type.NT, RootDeviceHeader.class));
+        assertEquals(0, headers.getAsArray(UpnpHeader.Type.NT).length);
+
+        UpnpHeader[] array = headers.getAsArray(UpnpHeader.Type.ST);
+        assertEquals(2, array.length);
+        array[0] = null;
+        assertInstanceOf(STAllHeader.class, headers.getFirstHeader(UpnpHeader.Type.ST));
     }
 
     @Test
