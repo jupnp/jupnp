@@ -680,8 +680,8 @@ class QueueingThreadPoolExecutorTest {
             fillThread.start();
         }
         waitForAssert(() -> assertEquals(10, pool.getActiveCount()));
-        // queue thread must be active
-        assertTrue(isQueueThreadActive(poolName));
+        // queue thread must be active, it is only started when a task does not fit in the pool anymore
+        waitForAssert(() -> assertTrue(isQueueThreadActive(poolName)));
 
         // after N * millisPerRunnable all created Runnables should be executed
         // since we have a pool of size "poolSize" the amount of Runnables running in parallel is "poolSize"
