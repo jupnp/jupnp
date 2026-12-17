@@ -128,18 +128,17 @@ public class AndroidRouter extends RouterImpl {
         return NetworkUtils.isEthernet(networkInfo);
     }
 
+    /**
+     * Enables WiFi, which Android 10 (API level 29) and newer do not allow for applications that target these versions.
+     *
+     * @return <code>true</code> if WiFi is enabled, <code>false</code> if this failed or is not allowed.
+     */
     public boolean enableWiFi() {
         logger.info("Enabling WiFi...");
         try {
             return wifiManager.setWifiEnabled(true);
         } catch (Exception e) {
-            // workaround (HTC One X, 4.0.3)
-            // java.lang.SecurityException: Permission Denial: writing com.android.providers.settings.SettingsProvider
-            // uri content://settings/system from pid=4691, uid=10226 requires android.permission.WRITE_SETTINGS
-            // at android.os.Parcel.readException(Parcel.java:1332)
-            // at android.os.Parcel.readException(Parcel.java:1286)
-            // at android.net.wifi.IWifiManager$Stub$Proxy.setWifiEnabled(IWifiManager.java:1115)
-            // at android.net.wifi.WifiManager.setWifiEnabled(WifiManager.java:946)
+            // SecurityException when the application does not have the required permission
             logger.warn("SetWifiEnabled failed", e);
             return false;
         }

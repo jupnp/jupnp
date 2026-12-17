@@ -229,7 +229,7 @@ class UtilTest {
     }
 
     @Test
-    @Disabled("This is where I give up on Android 2.1")
+    @Disabled("XMLUtil declares prefixes on the elements that use them, not on their parent")
     void printDOM8() throws Exception {
         Document dom = documentBuilder.newDocument();
         dom.setXmlStandalone(true); // ROTFL
@@ -249,6 +249,28 @@ class UtilTest {
         System.out.println(xml);
 
         assertEquals(documentToString(dom), xml);
+    }
+
+    @Test
+    void emptyContentIsPrintedWithStartAndEndTag() throws Exception {
+        Document dom = documentBuilder.newDocument();
+        Element fooEl = dom.createElement("foo");
+        dom.appendChild(fooEl);
+        XMLUtil.appendNewElement(dom, fooEl, "bar", "");
+        XMLUtil.appendNewElement(dom, fooEl, "baz");
+
+        assertEquals("<foo><bar></bar><baz/></foo>", XMLUtil.documentToFragmentString(dom));
+    }
+
+    @Test
+    void textContentDoesNotIncludeNestedElements() {
+        Document dom = documentBuilder.newDocument();
+        Element fooEl = dom.createElement("foo");
+        fooEl.appendChild(dom.createTextNode("a"));
+        XMLUtil.appendNewElement(dom, fooEl, "bar", "b");
+        fooEl.appendChild(dom.createCDATASection("c"));
+
+        assertEquals("ac", XMLUtil.getTextContent(fooEl));
     }
 
     public static String documentToString(Document document) throws Exception {

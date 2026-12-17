@@ -180,7 +180,6 @@ public class Namespace {
 
     protected URI appendPathToBaseURI(String path) {
         try {
-            // not calling getBasePath() on purpose since we're not sure if all DalvikVMs will inline it correctly
             return new URI(basePath.getScheme(), null, basePath.getHost(), basePath.getPort(), decodedPath + path, null,
                     null);
         } catch (URISyntaxException e) {

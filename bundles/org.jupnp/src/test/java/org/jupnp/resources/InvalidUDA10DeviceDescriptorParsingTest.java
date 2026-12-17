@@ -17,6 +17,7 @@ package org.jupnp.resources;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.URI;
 import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import org.jupnp.UpnpService;
 import org.jupnp.binding.xml.DescriptorBindingException;
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.binding.xml.RecoveringUDA10DeviceDescriptorBinderImpl;
+import org.jupnp.binding.xml.UDA10DeviceDescriptorBinderImpl;
 import org.jupnp.binding.xml.UDA10DeviceDescriptorBinderSAXImpl;
 import org.jupnp.data.SampleData;
 import org.jupnp.mock.MockUpnpService;
@@ -60,6 +62,19 @@ class InvalidUDA10DeviceDescriptorParsingTest {
         return new String[][] { { "/invalidxml/device/unrecoverable/pms.xml" },
                 { "/invalidxml/device/unrecoverable/awox.xml" }, { "/invalidxml/device/philips.xml" },
                 { "/invalidxml/device/simplecenter.xml" }, { "/invalidxml/device/ums.xml" }, };
+    }
+
+    private static class Binder extends UDA10DeviceDescriptorBinderImpl {
+        static URI parse(String uri) {
+            return parseURI(uri);
+        }
+    }
+
+    @Test
+    void unusualUrisDoNotFail() {
+        assertEquals(URI.create("http://..."), Binder.parse("http://..."));
+        assertEquals(URI.create("./_urn:foobar"), Binder.parse("_urn:foobar"));
+        assertNull(Binder.parse("http://%"));
     }
 
     /* ############################## TEST FAILURE ############################ */

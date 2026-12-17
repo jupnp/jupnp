@@ -37,8 +37,8 @@ import org.slf4j.LoggerFactory;
  * Only one single context and servlet is registered, to handle UPnP requests.
  * </p>
  * <p>
- * This implementation might work on Android (not tested within JUPnP), dependencies are <code>jetty-server</code>
- * and <code>jetty-servlet</code> Maven modules.
+ * This implementation is also used on Android, dependencies are <code>jetty-server</code> and
+ * <code>jetty-servlet</code> Maven modules.
  * </p>
  *
  * @author Christian Bauer - initial contribution

@@ -39,8 +39,7 @@ public class AVTransportLastChangeParser extends LastChangeParser {
 
     @Override
     protected Source[] getSchemaSources() {
-        // TODO: Android 2.2 has a broken SchemaFactory, we can't validate
-        // http://code.google.com/p/android/issues/detail?id=9491&q=schemafactory&colspec=ID%20Type%20Status%20Owner%20Summary%20Stars
+        // Android has no SchemaFactory for W3C XML Schema, so events are not validated there
         if (!ModelUtil.ANDROID_RUNTIME) {
             return new Source[] { new StreamSource(
                     Thread.currentThread().getContextClassLoader().getResourceAsStream(SCHEMA_RESOURCE)) };
