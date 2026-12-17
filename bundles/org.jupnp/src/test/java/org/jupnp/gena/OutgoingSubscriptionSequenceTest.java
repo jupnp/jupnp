@@ -100,6 +100,41 @@ class OutgoingSubscriptionSequenceTest {
         assertEquals(List.of(), subscription.missedEvents);
     }
 
+    @Test
+    void missedEventsAreReportedWhenFirstEventAfterWrapIsLost() {
+        receive(MAX_SEQUENCE - 1, MAX_SEQUENCE, 2, 3);
+
+        assertEquals(List.of(MAX_SEQUENCE - 1, MAX_SEQUENCE, 2L, 3L), subscription.receivedSequences);
+        assertEquals(List.of(1), subscription.missedEvents);
+    }
+
+    @Test
+    void missedEventsAreReportedWhenLastEventBeforeWrapIsLost() {
+        receive(MAX_SEQUENCE - 1, 1, 2);
+
+        assertEquals(List.of(MAX_SEQUENCE - 1, 1L, 2L), subscription.receivedSequences);
+        assertEquals(List.of(1), subscription.missedEvents);
+    }
+
+    @Test
+    void outdatedEventsAreIgnoredAfterWrap() {
+        receive(MAX_SEQUENCE - 1, 1, MAX_SEQUENCE, 0, 1, 2);
+
+        assertEquals(List.of(MAX_SEQUENCE - 1, 1L, 2L), subscription.receivedSequences);
+        assertEquals(List.of(1), subscription.missedEvents);
+    }
+
+    /**
+     * There are no events before the initial event, so a high sequence can't be outdated.
+     */
+    @Test
+    void highSequenceIsReceivedAfterInitialEvent() {
+        receive(0, MAX_SEQUENCE, 1);
+
+        assertEquals(List.of(0L, MAX_SEQUENCE, 1L), subscription.receivedSequences);
+        assertEquals(List.of(Integer.MAX_VALUE), subscription.missedEvents);
+    }
+
     private void receive(long... sequences) {
         for (long sequence : sequences) {
             subscription.receive(new UnsignedIntegerFourBytes(sequence), List.of());

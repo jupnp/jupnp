@@ -29,6 +29,7 @@ import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.state.StateVariableValue;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
+import org.jupnp.model.types.UnsignedVariableInteger.Bits;
 import org.jupnp.util.SpecificationViolationReporter;
 
 /**
@@ -96,8 +97,6 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
         if (this.currentSequence != null) {
             long current = this.currentSequence.getValue();
             long received = sequence.getValue();
-            // The sequence wraps to 1, as 0 is reserved for the initial event
-            long expected = current == this.currentSequence.getBits().getMaxValue() ? 1 : current + 1;
 
             if (current == 0 && received == 0) {
                 // TODO: UPNP VIOLATION: Some devices send all events with sequence 0 (#243)
@@ -108,11 +107,14 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
                     SpecificationViolationReporter.report("Received several events with sequence 0 from device: {}",
                             getService().getDevice());
                 }
-            } else if (received != expected) {
-                if (received <= current) {
+            } else {
+                long distance = getSequenceDistance(current, received);
+                if (distance <= 0) {
                     return;
                 }
-                eventsMissed((int) (received - expected));
+                if (distance > 1) {
+                    eventsMissed((int) Math.min(distance - 1, Integer.MAX_VALUE));
+                }
             }
         }
 
@@ -123,6 +125,26 @@ public abstract class RemoteGENASubscription extends GENASubscription<RemoteServ
         }
 
         eventReceived();
+    }
+
+    /**
+     * Returns how many events the received sequence is ahead of the current sequence. It is negative or zero when the
+     * received event is outdated.
+     * <p>
+     * The sequence wraps from its maximum value to 1, as 0 is reserved for the initial event. Events can be lost or
+     * delayed at the wrap, so the shortest distance between the sequences determines which one is newer.
+     * </p>
+     */
+    private static long getSequenceDistance(long current, long received) {
+        long max = Bits.THIRTYTWO.getMaxValue();
+        long distance = received - current;
+        if (received != 0 && distance < -(max / 2)) {
+            return distance + max;
+        }
+        if (current != 0 && distance > max / 2) {
+            return distance - max;
+        }
+        return distance;
     }
 
     public abstract void invalidMessage(UnsupportedDataException e);
