@@ -15,6 +15,7 @@
  */
 package org.jupnp.util;
 
+import java.io.UnsupportedEncodingException;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -357,11 +358,21 @@ public class URIUtil {
     }
 
     public static String percentEncode(String s) {
-        return s == null ? "" : URLEncoder.encode(s, StandardCharsets.UTF_8);
+        try {
+            // The overload with a Charset requires Android 13 (API level 33)
+            return s == null ? "" : URLEncoder.encode(s, StandardCharsets.UTF_8.name());
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException("UTF-8 is always supported", e);
+        }
     }
 
     public static String percentDecode(String s) {
-        return s == null ? "" : URLDecoder.decode(s, StandardCharsets.UTF_8);
+        try {
+            // The overload with a Charset requires Android 13 (API level 33)
+            return s == null ? "" : URLDecoder.decode(s, StandardCharsets.UTF_8.name());
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException("UTF-8 is always supported", e);
+        }
     }
 
     /**

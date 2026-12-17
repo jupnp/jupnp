@@ -8,7 +8,8 @@ jUPnP Core provides a UPnP stack for Android applications.
 Typically you'd write control point applications, as most Android systems today are small hand-held devices.
 You can however also write UPnP server applications on Android, all features of jUPnP Core are supported.
 
-Android platform level 15 (4.0) is required for jUPnP 2.x/3.x, use jUPnP 1.x to support older Android versions.
+Android 8.0 (API level 26) or newer is required for jUPnP 3.x and 4.x, use jUPnP 2.x to support older Android versions.
+The default desugaring of the Android Gradle plugin is sufficient, jUPnP does not need core library desugaring.
 
 :::note
 
@@ -72,8 +73,8 @@ You have to configure the built-in implementation of this service component in y
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
     <uses-sdk
-            android:targetSdkVersion="22"
-            android:minSdkVersion="15"/>
+            android:targetSdkVersion="26"
+            android:minSdkVersion="26"/>
 
     <application
             android:icon="@drawable/appicon"

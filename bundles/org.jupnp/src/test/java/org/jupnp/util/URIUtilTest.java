@@ -74,4 +74,13 @@ class URIUtilTest {
         assertThrows(MalformedURLException.class, () -> URIUtil.toHttpURL(""));
         assertThrows(IllegalArgumentException.class, () -> URIUtil.toHttpURL(URI.create("desc.xml")));
     }
+
+    @Test
+    void percentEncodeAndDecode() {
+        assertEquals("a+b%26c%3D%C3%A9%E2%82%AC", URIUtil.percentEncode("a b&c=\u00e9\u20ac"));
+        assertEquals("a b&c=\u00e9\u20ac", URIUtil.percentDecode("a+b%26c%3D%C3%A9%E2%82%AC"));
+        assertEquals("", URIUtil.percentEncode(null));
+        assertEquals("", URIUtil.percentDecode(null));
+        assertThrows(IllegalArgumentException.class, () -> URIUtil.percentDecode("%zz"));
+    }
 }

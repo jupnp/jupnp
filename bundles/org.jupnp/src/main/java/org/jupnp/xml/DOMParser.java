@@ -536,7 +536,8 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
         if (convertSpaces) {
             // Converts the _beginning_ of line whitespaces into non-breaking spaces
             Matcher matcher = Pattern.compile("(\\n+)(\\s*)(.*)").matcher(result);
-            StringBuilder temp = new StringBuilder();
+            // Matcher only accepts a StringBuilder since Android 14 (API level 34)
+            StringBuffer temp = new StringBuffer();
             while (matcher.find()) {
                 String group = matcher.group(2);
                 StringBuilder spaces = new StringBuilder();
