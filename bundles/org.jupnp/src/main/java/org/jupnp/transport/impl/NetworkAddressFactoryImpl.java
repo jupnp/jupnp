@@ -332,6 +332,10 @@ public class NetworkAddressFactoryImpl implements NetworkAddressFactory {
     }
 
     protected boolean isInSubnet(byte[] ip, byte[] network, short prefix) {
+        return hasSamePrefix(ip, network, prefix);
+    }
+
+    static boolean hasSamePrefix(byte[] ip, byte[] network, short prefix) {
         if (ip.length != network.length) {
             return false;
         }

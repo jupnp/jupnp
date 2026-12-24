@@ -23,12 +23,15 @@ import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketAddress;
 import java.net.SocketException;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.jupnp.model.message.IncomingDatagramMessage;
 import org.jupnp.model.message.UpnpRequest;
@@ -52,6 +55,8 @@ import org.slf4j.LoggerFactory;
  */
 public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceiverConfigurationImpl> {
 
+    private static final byte[] LIMITED_BROADCAST_ADDRESS = { (byte) 255, (byte) 255, (byte) 255, (byte) 255 };
+
     private final Logger logger = LoggerFactory.getLogger(MulticastReceiver.class);
 
     protected final MulticastReceiverConfigurationImpl configuration;
@@ -66,6 +71,9 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
 
     // Receive unicast datagrams sent to the usable addresses of the interface which the main socket does not cover
     final Map<InetAddress, MulticastSocket> unicastSockets = new LinkedHashMap<>();
+
+    // Receive datagrams sent to the broadcast addresses of the interface which the main socket does not cover
+    final Map<InetAddress, MulticastSocket> broadcastSockets = new LinkedHashMap<>();
 
     public MulticastReceiverImpl(MulticastReceiverConfigurationImpl configuration) {
         this.configuration = configuration;
@@ -100,6 +108,7 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
             socket.joinGroup(multicastAddress, multicastInterface);
 
             createUnicastSockets();
+            createBroadcastSockets();
 
         } catch (Exception e) {
             stop();
@@ -114,7 +123,7 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
      * any address of any network interface of the host, including those the {@link NetworkAddressFactory} does not
      * consider usable: joining the group on a network interface only restricts the reception of multicast datagrams.
      * Unicast datagrams sent to the usable addresses of the network interface are received with additional sockets
-     * bound to these addresses.
+     * bound to these addresses, and broadcast datagrams with sockets bound to the broadcast addresses.
      * </p>
      * <p>
      * Platforms that cannot bind to a multicast address can use a wildcard socket when no explicit interface
@@ -191,6 +200,61 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
     }
 
     /**
+     * A socket bound to the group or to a single address does not receive datagrams sent to a broadcast address, a
+     * wildcard socket receives all of them.
+     * <p>
+     * A socket bound to a broadcast address receives nothing but the datagrams sent to this address, so unicast
+     * datagrams sent to addresses which are not usable are still not received. Not every platform can bind a socket to
+     * each broadcast address: macOS can't bind to 255.255.255.255, so datagrams sent to it are not received there.
+     * </p>
+     */
+    private void createBroadcastSockets() throws UnknownHostException {
+        InetAddress boundAddress = socket.getLocalAddress();
+        if (boundAddress == null || boundAddress.isAnyLocalAddress()) {
+            return;
+        }
+        // TODO: UPNP VIOLATION: Sonos players also send their announcements to 255.255.255.255. These are the only
+        // ones which arrive in networks that don't forward multicast datagrams reliably.
+        Set<InetAddress> broadcastAddresses = new LinkedHashSet<>();
+        for (InetAddress address : getUsableInterfaceAddresses()) {
+            InetAddress broadcastAddress = networkAddressFactory.getBroadcastAddress(address);
+            if (broadcastAddress == null) {
+                continue;
+            }
+            broadcastAddresses.add(InetAddress.getByAddress(LIMITED_BROADCAST_ADDRESS));
+            // The broadcast address is 0.0.0.0 when none is configured, binding to it creates a wildcard socket. With a
+            // network prefix of 32 bits it can be the address itself, which has a socket already.
+            if (!broadcastAddress.isAnyLocalAddress() && !broadcastAddress.equals(address)) {
+                broadcastAddresses.add(broadcastAddress);
+            }
+        }
+        for (InetAddress address : broadcastAddresses) {
+            try {
+                logger.debug("Creating socket (for receiving broadcast datagrams) bound to: {}:{}", address,
+                        socket.getLocalPort());
+                broadcastSockets.put(address, bindSocket(new InetSocketAddress(address, socket.getLocalPort())));
+            } catch (IOException e) {
+                logger.debug("Broadcasts sent to {}:{} will not be received, could not bind socket: {}", address,
+                        socket.getLocalPort(), e.toString());
+            }
+        }
+    }
+
+    /**
+     * @return Whether the address is in the subnet of a usable address of the network interface of this receiver.
+     */
+    private boolean isInUsableSubnet(InetAddress remoteAddress) {
+        for (InetAddress address : getUsableInterfaceAddresses()) {
+            Short prefix = networkAddressFactory.getAddressNetworkPrefixLength(address);
+            if (prefix != null && NetworkAddressFactoryImpl.hasSamePrefix(remoteAddress.getAddress(),
+                    address.getAddress(), prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * @return The bind addresses of the {@link NetworkAddressFactory} which belong to the network interface of this
      *         receiver and to the address family of the multicast group.
      */
@@ -217,6 +281,10 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
             unicastSocket.close();
         }
         unicastSockets.clear();
+        for (MulticastSocket broadcastSocket : broadcastSockets.values()) {
+            broadcastSocket.close();
+        }
+        broadcastSockets.clear();
         if (socket != null && !socket.isClosed()) {
             try {
                 logger.debug("Leaving multicast group");
@@ -234,31 +302,38 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
     @Override
     public void run() {
         Map<InetAddress, MulticastSocket> startUnicastSockets;
+        Map<InetAddress, MulticastSocket> startBroadcastSockets;
         synchronized (this) {
             startUnicastSockets = new LinkedHashMap<>(unicastSockets);
+            startBroadcastSockets = new LinkedHashMap<>(broadcastSockets);
         }
-        for (Map.Entry<InetAddress, MulticastSocket> entry : startUnicastSockets.entrySet()) {
-            // Not using the multicast receiver executor, its tasks never end and the size of the pool is limited
-            Thread thread = new Thread(() -> {
-                try {
-                    receive(entry.getValue(), entry.getKey());
-                } catch (RuntimeException e) {
-                    logger.warn("Stopped receiving unicast datagrams on: {}", entry.getKey(), e);
-                    entry.getValue().close();
-                }
-            }, "jupnp-ssdp-unicast-receive");
-            thread.setDaemon(true);
-            thread.start();
-        }
-        receive(socket, null);
+        startUnicastSockets.forEach((address, unicastSocket) -> startReceiving(unicastSocket, address, false));
+        startBroadcastSockets.forEach((address, broadcastSocket) -> startReceiving(broadcastSocket, address, true));
+        receive(socket, null, false);
+    }
+
+    private void startReceiving(MulticastSocket receivingSocket, InetAddress boundAddress, boolean broadcast) {
+        String type = broadcast ? "broadcast" : "unicast";
+        // Not using the multicast receiver executor, its tasks never end and the size of the pool is limited
+        Thread thread = new Thread(() -> {
+            try {
+                receive(receivingSocket, boundAddress, broadcast);
+            } catch (RuntimeException e) {
+                logger.warn("Stopped receiving {} datagrams on: {}", type, boundAddress, e);
+                receivingSocket.close();
+            }
+        }, "jupnp-ssdp-" + type + "-receive");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /**
      * @param receivingSocket The socket to receive datagrams from, until it is closed.
-     * @param boundAddress The local address of a socket receiving only the unicast datagrams sent to this address, or
-     *            <code>null</code> for the main socket.
+     * @param boundAddress The address of a socket receiving only the datagrams sent to this unicast or broadcast
+     *            address, or <code>null</code> for the main socket.
+     * @param broadcast Whether the bound address is a broadcast address.
      */
-    private void receive(MulticastSocket receivingSocket, InetAddress boundAddress) {
+    private void receive(MulticastSocket receivingSocket, InetAddress boundAddress, boolean broadcast) {
 
         logger.debug("Entering blocking receiving loop, listening for UDP datagrams on: {}",
                 boundAddress != null ? boundAddress : receivingSocket.getLocalAddress());
@@ -273,7 +348,16 @@ public class MulticastReceiverImpl implements MulticastReceiver<MulticastReceive
                 return;
             }
 
-            InetAddress receivedOnLocalAddress = boundAddress != null ? boundAddress
+            // Broadcasts sent to 255.255.255.255 are received from all network interfaces of the host, including those
+            // which are not usable
+            if (broadcast && !isInUsableSubnet(datagram.getAddress())) {
+                logger.debug("Ignoring UDP broadcast received from: {}:{}, not in a subnet of local interface: {}",
+                        datagram.getAddress().getHostAddress(), datagram.getPort(),
+                        multicastInterface.getDisplayName());
+                return;
+            }
+
+            InetAddress receivedOnLocalAddress = boundAddress != null && !broadcast ? boundAddress
                     : networkAddressFactory.getLocalAddress(multicastInterface, isIPv6, datagram.getAddress());
 
             logger.debug("UDP datagram received from: {}:{} on local interface: {} and address: {}",
