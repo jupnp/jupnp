@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.jupnp.model.message.IncomingDatagramMessage;
 import org.jupnp.model.message.UpnpRequest;
@@ -60,6 +61,8 @@ import org.jupnp.transport.spi.InitializationException;
 class MulticastReceiverImplTest {
 
     private static final String GROUP = "239.255.255.250";
+    private static final String LIMITED_BROADCAST = "255.255.255.255";
+    private static final String LOOPBACK_BROADCAST = "127.255.255.255";
     private static final int USABLE_ADDRESS_MX = 2;
 
     /**
@@ -275,6 +278,7 @@ class MulticastReceiverImplTest {
         try {
             assertTrue(socket.getLocalAddress().isAnyLocalAddress());
             assertTrue(receiver.unicastSockets.isEmpty());
+            assertTrue(receiver.broadcastSockets.isEmpty());
 
             sendSearch(loopback, socket.getLocalPort(), USABLE_ADDRESS_MX);
             IncomingDatagramMessage<UpnpRequest> search = received.poll(5, TimeUnit.SECONDS);
@@ -350,6 +354,161 @@ class MulticastReceiverImplTest {
                     "The search from the IPv6 source must be ignored");
             assertEquals(loopback, search.getSourceAddress());
             assertNull(received.poll(), "The search must be received only once");
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, socket, Collections.emptyList());
+    }
+
+    /**
+     * The socket bound to the group does not receive broadcasts, they have to be received with a separate socket.
+     */
+    @Test
+    @EnabledOnOs(value = OS.LINUX, disabledReason = "Only Linux has a broadcast address on the loopback interface")
+    void groupReceiverReceivesBroadcast() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        InetAddress broadcast = InetAddress.getByName(LOOPBACK_BROADCAST);
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0));
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, loopbackInterface, received, addressFactory(null, loopbackInterface, loopback, broadcast));
+        MulticastSocket groupSocket = receiver.socket;
+        List<MulticastSocket> broadcastSockets = new ArrayList<>(receiver.broadcastSockets.values());
+        Thread worker = start(receiver);
+        try {
+            assertTrue(groupSocket.getLocalAddress().isMulticastAddress());
+            assertEquals(Arrays.asList(InetAddress.getByName(LIMITED_BROADCAST), broadcast),
+                    new ArrayList<>(receiver.broadcastSockets.keySet()));
+
+            sendSearch(broadcast, groupSocket.getLocalPort(), USABLE_ADDRESS_MX);
+            IncomingDatagramMessage<UpnpRequest> search = received.poll(5, TimeUnit.SECONDS);
+            assertNotNull(search, "The SSDP receiver should receive the broadcast");
+            assertEquals(loopback, search.getLocalAddress());
+            assertNull(received.poll(), "The broadcast must be received only once");
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, groupSocket, broadcastSockets);
+        assertTrue(receiver.broadcastSockets.isEmpty());
+    }
+
+    /**
+     * A socket bound to 255.255.255.255 receives the broadcasts from all interfaces of the host, also from those
+     * which are not usable.
+     */
+    @Test
+    void broadcastFromOtherSubnetIsIgnored() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        InetAddress limitedBroadcast = InetAddress.getByName(LIMITED_BROADCAST);
+
+        // The source of the first datagram is replaced, as there is no other subnet to send from
+        InetAddress otherSource = InetAddress.getByName("203.0.113.5");
+        AtomicBoolean sourceReplaced = new AtomicBoolean();
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws IOException {
+                // Not every platform can bind to a broadcast address
+                return super.bindSocket(
+                        isBroadcast(address.getAddress()) ? new InetSocketAddress(loopback, 0) : address);
+            }
+
+            @Override
+            MulticastSocket createUnboundSocket() throws IOException {
+                return new MulticastSocket((SocketAddress) null) {
+                    @Override
+                    public void receive(DatagramPacket datagram) throws IOException {
+                        super.receive(datagram);
+                        if (sourceReplaced.compareAndSet(false, true)) {
+                            datagram.setAddress(otherSource);
+                        }
+                    }
+                };
+            }
+        };
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, loopbackInterface, received, addressFactory("configured-interface", loopbackInterface, loopback,
+                InetAddress.getByName(LOOPBACK_BROADCAST)));
+        MulticastSocket socket = receiver.socket;
+        List<MulticastSocket> broadcastSockets = new ArrayList<>(receiver.broadcastSockets.values());
+        Thread worker = start(receiver);
+        try {
+            int port = receiver.broadcastSockets.get(limitedBroadcast).getLocalPort();
+            sendSearch(loopback, port, USABLE_ADDRESS_MX + 1);
+            sendSearch(loopback, port, USABLE_ADDRESS_MX);
+
+            IncomingDatagramMessage<UpnpRequest> search = received.poll(5, TimeUnit.SECONDS);
+            assertNotNull(search, "The SSDP receiver should receive the broadcast from the subnet of its interface");
+            assertTrue(sourceReplaced.get());
+            assertEquals(USABLE_ADDRESS_MX, new IncomingSearchRequest(search).getMX(),
+                    "The broadcast from another subnet must be ignored");
+            assertEquals(loopback, search.getLocalAddress());
+            assertNull(received.poll(), "The broadcast must be received only once");
+        } finally {
+            receiver.stop();
+        }
+        assertStopped(worker, socket, broadcastSockets);
+        assertTrue(receiver.broadcastSockets.isEmpty());
+    }
+
+    /**
+     * The broadcast address of an interface without a configured one is 0.0.0.0. A socket bound to it is a wildcard
+     * socket, which receives the unicast datagrams sent to all addresses of the host.
+     */
+    @Test
+    void unspecifiedBroadcastAddressDoesNotCreateWildcardSocket() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        List<InetAddress> requested = new ArrayList<>();
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws IOException {
+                requested.add(address.getAddress());
+                return super.bindSocket(
+                        isBroadcast(address.getAddress()) ? new InetSocketAddress(loopback, 0) : address);
+            }
+        };
+        try {
+            init(receiver, loopbackInterface, new LinkedBlockingQueue<>(), addressFactory("configured-interface",
+                    loopbackInterface, loopback, InetAddress.getByName("0.0.0.0")));
+            assertEquals(Collections.singleton(InetAddress.getByName(LIMITED_BROADCAST)),
+                    receiver.broadcastSockets.keySet());
+            assertFalse(requested.contains(InetAddress.getByName("0.0.0.0")));
+        } finally {
+            receiver.stop();
+        }
+    }
+
+    /**
+     * Not every platform can bind a socket to a broadcast address, this must not prevent the reception of all others.
+     */
+    @Test
+    void receiverStartsWhenBroadcastBindingFails() throws Exception {
+        NetworkInterface loopbackInterface = loopbackInterface();
+        InetAddress loopback = InetAddress.getByName("127.0.0.1");
+        List<InetAddress> failed = new ArrayList<>();
+        MulticastReceiverImpl receiver = new MulticastReceiverImpl(new MulticastReceiverConfigurationImpl(GROUP, 0)) {
+            @Override
+            MulticastSocket bindSocket(InetSocketAddress address) throws IOException {
+                if (isBroadcast(address.getAddress())) {
+                    failed.add(address.getAddress());
+                    throw new BindException("Broadcast address binding unavailable");
+                }
+                return super.bindSocket(address);
+            }
+        };
+        InetAddress broadcast = InetAddress.getByName(LOOPBACK_BROADCAST);
+        BlockingQueue<IncomingDatagramMessage<UpnpRequest>> received = new LinkedBlockingQueue<>();
+        init(receiver, loopbackInterface, received,
+                addressFactory("configured-interface", loopbackInterface, loopback, broadcast));
+        MulticastSocket socket = receiver.socket;
+        Thread worker = start(receiver);
+        try {
+            assertEquals(Arrays.asList(InetAddress.getByName(LIMITED_BROADCAST), broadcast), failed);
+            assertTrue(receiver.broadcastSockets.isEmpty());
+
+            sendSearch(loopback, socket.getLocalPort(), USABLE_ADDRESS_MX);
+            assertNotNull(received.poll(5, TimeUnit.SECONDS), "The SSDP receiver should receive the unicast search");
         } finally {
             receiver.stop();
         }
@@ -443,11 +602,16 @@ class MulticastReceiverImplTest {
         }
     }
 
-    private static void assertStopped(Thread worker, MulticastSocket socket, List<MulticastSocket> unicastSockets)
+    private static boolean isBroadcast(InetAddress address) {
+        return LIMITED_BROADCAST.equals(address.getHostAddress())
+                || LOOPBACK_BROADCAST.equals(address.getHostAddress());
+    }
+
+    private static void assertStopped(Thread worker, MulticastSocket socket, List<MulticastSocket> otherSockets)
             throws InterruptedException {
         assertTrue(socket.isClosed());
-        for (MulticastSocket unicastSocket : unicastSockets) {
-            assertTrue(unicastSocket.isClosed());
+        for (MulticastSocket otherSocket : otherSockets) {
+            assertTrue(otherSocket.isClosed());
         }
         worker.join(TimeUnit.SECONDS.toMillis(10));
         assertFalse(worker.isAlive());
@@ -489,7 +653,17 @@ class MulticastReceiverImplTest {
      */
     private static NetworkAddressFactoryImpl addressFactory(String interfaces, NetworkInterface networkInterface,
             InetAddress bindAddress) {
+        return addressFactory(interfaces, networkInterface, bindAddress, null);
+    }
+
+    private static NetworkAddressFactoryImpl addressFactory(String interfaces, NetworkInterface networkInterface,
+            InetAddress bindAddress, InetAddress broadcastAddress) {
         return new NetworkAddressFactoryImpl(0, 0, interfaces) {
+            @Override
+            public InetAddress getBroadcastAddress(InetAddress inetAddress) {
+                return broadcastAddress;
+            }
+
             @Override
             protected boolean requiresNetworkInterface() {
                 return false;
