@@ -74,7 +74,8 @@ public class XMLUtil {
                     b.append(" ");
                     b.append(attr.getNodeName());
                     b.append("=\"");
-                    b.append(attr.getNodeValue());
+                    // The DOM of Android keeps null as the value of an attribute
+                    b.append(replaceInvalidChars(String.valueOf(attr.getNodeValue())));
                     b.append("\"");
                 }
             }
@@ -126,6 +127,7 @@ public class XMLUtil {
     }
 
     public static String encodeText(String s, boolean encodeQuotes) {
+        s = replaceInvalidChars(s);
         s = s.replaceAll("&", "&amp;");
         s = s.replaceAll("<", "&lt;");
         s = s.replaceAll(">", "&gt;");
@@ -134,6 +136,37 @@ public class XMLUtil {
             s = s.replaceAll("\"", "&quot;");
         }
         return s;
+    }
+
+    /**
+     * Replaces every character that is not allowed in an XML 1.0 document with the Unicode replacement character.
+     * <p>
+     * The documents printed by this class declare XML 1.0, which can't represent these characters (most control
+     * characters, unpaired surrogates, U+FFFE and U+FFFF), not even as character references. A single one of them
+     * makes the whole document unreadable for the receiver.
+     * </p>
+     *
+     * @param s The text or attribute value to print, not <code>null</code>.
+     * @return The same string if all of its characters are valid, otherwise a copy with the invalid ones replaced.
+     */
+    static String replaceInvalidChars(String s) {
+        // http://www.w3.org/TR/2000/REC-xml-20001006#NT-Char
+        StringBuilder b = null;
+        int cp;
+        int i = 0;
+        while (i < s.length()) {
+            cp = s.codePointAt(i);
+            if (!(cp == 0x9 || cp == 0xA || cp == 0xD || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD)
+                    || (cp >= 0x10000 && cp <= 0x10FFFF))) {
+                if (b == null) {
+                    b = new StringBuilder(s);
+                }
+                // An invalid code point is never a surrogate pair, it always occupies a single char
+                b.setCharAt(i, '\uFFFD');
+            }
+            i += Character.charCount(cp);
+        }
+        return b == null ? s : b.toString();
     }
 
     public static Element appendNewElement(Document document, Element parent, Enum el) {

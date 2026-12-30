@@ -38,6 +38,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
@@ -247,7 +248,18 @@ public abstract class LastChangeParser extends SAXParser {
             instanceIDElement.setAttribute(CONSTANTS.val.name(), instanceID.getId().toString());
 
             for (EventedValue<?> eventedValue : instanceID.getValues()) {
-                generateEventedValue(eventedValue, descriptor, instanceIDElement);
+                Node lastWritten = instanceIDElement.getLastChild();
+                try {
+                    generateEventedValue(eventedValue, descriptor, instanceIDElement);
+                } catch (RuntimeException e) {
+                    // Control points can set values that can't be written, such a value must not block all the others.
+                    // This happens again for every event and subscription, so it is not logged as a warning.
+                    logger.debug("Error writing event XML, ignoring value '{}': {}", eventedValue.getName(),
+                            logField(Exceptions.unwrap(e).toString()));
+                    while (instanceIDElement.getLastChild() != lastWritten) {
+                        instanceIDElement.removeChild(instanceIDElement.getLastChild());
+                    }
+                }
             }
         }
     }

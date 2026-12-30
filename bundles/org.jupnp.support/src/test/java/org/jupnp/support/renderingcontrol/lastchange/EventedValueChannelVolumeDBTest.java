@@ -17,13 +17,17 @@ package org.jupnp.support.renderingcontrol.lastchange;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.jupnp.internal.compat.java.beans.PropertyChangeSupport;
 import org.jupnp.model.types.InvalidValueException;
 import org.jupnp.support.lastchange.LastChange;
 import org.jupnp.support.model.Channel;
@@ -53,6 +57,29 @@ class EventedValueChannelVolumeDBTest {
         assertThrows(InvalidValueException.class,
                 () -> new EventedValueChannelVolumeDB(new ChannelVolumeDB(Channel.Master, (int) Short.MIN_VALUE))
                         .getAttributes());
+    }
+
+    @Test
+    void reservedVolumeDoesNotBlockOtherValues() throws Exception {
+        // SetVolumeDB accepts every i2, so a control point can make a renderer record the reserved 0x8000
+        final LastChange lastChange = new LastChange(new RenderingControlLastChangeParser());
+        lastChange.setEventedValue(0,
+                new RenderingControlVariable.VolumeDB(new ChannelVolumeDB(Channel.Master, (int) Short.MIN_VALUE)),
+                new RenderingControlVariable.Volume(new ChannelVolume(Channel.Master, 50)));
+
+        final List<Object> fired = new ArrayList<>();
+        final PropertyChangeSupport propertyChangeSupport = new PropertyChangeSupport(this);
+        propertyChangeSupport.addPropertyChangeListener(e -> fired.add(e.getNewValue()));
+        lastChange.fire(propertyChangeSupport);
+
+        // The other values still reach the subscribers
+        assertEquals(1, fired.size());
+        final LastChange read = new LastChange(new RenderingControlLastChangeParser(), (String) fired.get(0));
+        assertEquals(50, read.getEventedValue(0, RenderingControlVariable.Volume.class).getValue().getVolume());
+        assertNull(read.getEventedValue(0, RenderingControlVariable.VolumeDB.class));
+
+        // And the reserved value does not stay behind to fail every later event
+        assertEquals("", lastChange.toString());
     }
 
     @Test

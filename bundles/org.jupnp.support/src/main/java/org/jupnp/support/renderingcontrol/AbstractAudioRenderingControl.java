@@ -90,12 +90,15 @@ public abstract class AbstractAudioRenderingControl implements LastChangeDelegat
     public void appendCurrentState(LastChange lc, UnsignedIntegerFourBytes instanceId) throws Exception {
         for (Channel channel : getCurrentChannels()) {
             String channelString = channel.name();
+            // Control points can set an empty volume, it is left out of the event
+            UnsignedIntegerTwoBytes volume = getVolume(instanceId, channelString);
             lc.setEventedValue(instanceId,
                     new RenderingControlVariable.Mute(new ChannelMute(channel, getMute(instanceId, channelString))),
                     new RenderingControlVariable.Loudness(
                             new ChannelLoudness(channel, getLoudness(instanceId, channelString))),
-                    new RenderingControlVariable.Volume(
-                            new ChannelVolume(channel, getVolume(instanceId, channelString).getValue().intValue())),
+                    volume == null ? null
+                            : new RenderingControlVariable.Volume(
+                                    new ChannelVolume(channel, volume.getValue().intValue())),
                     new RenderingControlVariable.VolumeDB(
                             new ChannelVolumeDB(channel, getVolumeDB(instanceId, channelString))),
                     new RenderingControlVariable.PresetNameList(PresetName.FactoryDefaults.name()));

@@ -15,6 +15,9 @@
  */
 package org.jupnp.support.connectionmanager;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import org.jupnp.binding.annotations.UpnpAction;
 import org.jupnp.binding.annotations.UpnpInputArgument;
 import org.jupnp.binding.annotations.UpnpOutputArgument;
@@ -66,6 +69,11 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
 
     private final Logger logger = LoggerFactory.getLogger(AbstractPeeringConnectionManagerService.class);
 
+    // The monitor of this service is not held while a peer is called, other threads can change the connections then.
+    // The identifiers of the affected connections are not given to another connection in the meantime.
+    private final List<Integer> reservedConnectionIDs = new ArrayList<>();
+    private int connectionsInCreation;
+
     protected AbstractPeeringConnectionManagerService(ConnectionInfo... activeConnections) {
         super(activeConnections);
     }
@@ -108,11 +116,17 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
     }
 
     private boolean atConnectionLimit() {
-        return activeConnections.size() >= getMaxActiveConnections();
+        return activeConnections.size() + connectionsInCreation >= getMaxActiveConnections();
     }
 
+    /**
+     * @return An identifier that is not used by an active connection, or by one that is currently created or closed.
+     */
     protected synchronized int getNewConnectionId() {
         int currentHighestID = -1;
+        for (int reservedID : reservedConnectionIDs) {
+            currentHighestID = Math.max(currentHighestID, reservedID);
+        }
         for (Integer key : activeConnections.keySet()) {
             if (key > currentHighestID) {
                 currentHighestID = key;
@@ -121,19 +135,30 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
         return ++currentHighestID;
     }
 
-    protected synchronized void storeConnection(ConnectionInfo info) {
-        CSV<UnsignedIntegerFourBytes> oldConnectionIDs = getCurrentConnectionIDs();
-        activeConnections.put(info.getConnectionID(), info);
+    protected void storeConnection(ConnectionInfo info) {
+        CSV<UnsignedIntegerFourBytes> oldConnectionIDs;
+        CSV<UnsignedIntegerFourBytes> newConnectionIDs;
+        synchronized (this) {
+            oldConnectionIDs = getCurrentConnectionIDs();
+            activeConnections.put(info.getConnectionID(), info);
+            newConnectionIDs = getCurrentConnectionIDs();
+        }
+        // Not while holding the monitor: the listener needs the lock of the service manager, which a thread that
+        // executes an action holds while it waits for the monitor
         logger.debug("Connection stored, firing event: {}", info.getConnectionID());
-        CSV<UnsignedIntegerFourBytes> newConnectionIDs = getCurrentConnectionIDs();
         getPropertyChangeSupport().firePropertyChange("CurrentConnectionIDs", oldConnectionIDs, newConnectionIDs);
     }
 
-    protected synchronized void removeConnection(int connectionID) {
-        CSV<UnsignedIntegerFourBytes> oldConnectionIDs = getCurrentConnectionIDs();
-        activeConnections.remove(connectionID);
+    protected void removeConnection(int connectionID) {
+        CSV<UnsignedIntegerFourBytes> oldConnectionIDs;
+        CSV<UnsignedIntegerFourBytes> newConnectionIDs;
+        synchronized (this) {
+            oldConnectionIDs = getCurrentConnectionIDs();
+            activeConnections.remove(connectionID);
+            newConnectionIDs = getCurrentConnectionIDs();
+        }
+        // Not while holding the monitor, see storeConnection()
         logger.debug("Connection removed, firing event: {}", connectionID);
-        CSV<UnsignedIntegerFourBytes> newConnectionIDs = getCurrentConnectionIDs();
         getPropertyChangeSupport().firePropertyChange("CurrentConnectionIDs", oldConnectionIDs, newConnectionIDs);
     }
 
@@ -196,19 +221,49 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
      * The peer is not called if the local connection limit is reached, see {@link #getMaxActiveConnections()}. This
      * is reported like a failed call of the peer.
      * </p>
+     * <p>
+     * Do not call this method while holding the monitor of this service, for example in a <code>synchronized</code>
+     * method: the peer decides how long it takes, and actions of this service could not be executed in the meantime.
+     * </p>
      *
      * @return <code>-1</code> if the
      *         {@link #peerFailure(org.jupnp.model.action.ActionInvocation, org.jupnp.model.message.UpnpResponse, String)}
      *         method had to be called, otherwise the local identifier of the established connection.
      */
-    public synchronized int createConnectionWithPeer(final ServiceReference localServiceReference,
-            final ControlPoint controlPoint, final Service<?, ?> peerService, final ProtocolInfo protInfo,
-            final ConnectionInfo.Direction direction) {
+    public int createConnectionWithPeer(final ServiceReference localServiceReference, final ControlPoint controlPoint,
+            final Service<?, ?> peerService, final ProtocolInfo protInfo, final ConnectionInfo.Direction direction) {
 
-        // It is important that you synchronize the whole procedure, starting with getNewConnectionID(),
-        // then preparing the connection on the peer, then storeConnection()
+        // Reserve the new identifier and the place for the connection, then prepare the connection on the peer without
+        // holding the monitor, then storeConnection()
+        final Integer localConnectionID;
+        final int activeConnectionCount;
+        final boolean atConnectionLimit;
+        synchronized (this) {
+            localConnectionID = getNewConnectionId();
+            activeConnectionCount = activeConnections.size() + connectionsInCreation;
+            atConnectionLimit = atConnectionLimit();
+            if (!atConnectionLimit) {
+                reservedConnectionIDs.add(localConnectionID);
+                connectionsInCreation++;
+            }
+        }
 
-        final int localConnectionID = getNewConnectionId();
+        try {
+            return prepareConnectionWithPeer(localServiceReference, controlPoint, peerService, protInfo, direction,
+                    localConnectionID, atConnectionLimit, activeConnectionCount);
+        } finally {
+            if (!atConnectionLimit) {
+                synchronized (this) {
+                    reservedConnectionIDs.remove(localConnectionID);
+                    connectionsInCreation--;
+                }
+            }
+        }
+    }
+
+    private int prepareConnectionWithPeer(final ServiceReference localServiceReference, final ControlPoint controlPoint,
+            final Service<?, ?> peerService, final ProtocolInfo protInfo, final ConnectionInfo.Direction direction,
+            final int localConnectionID, final boolean atConnectionLimit, final int activeConnectionCount) {
 
         final boolean[] failed = new boolean[1];
         final PrepareForConnection prepareForConnection = new PrepareForConnection(peerService, controlPoint, protInfo,
@@ -230,13 +285,13 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
             }
         };
 
-        if (atConnectionLimit()) {
+        if (atConnectionLimit) {
             // The peer is not called. Callers expect that peerFailure() has been called when -1 is returned, so the
             // refusal is reported like the other failures: with the invocation, here the one that was not sent
-            logger.debug("Maximum number of active connections reached: {}", activeConnections.size());
+            logger.debug("Maximum number of active connections reached: {}", activeConnectionCount);
             ActionInvocation<?> invocation = prepareForConnection.getActionInvocation();
             invocation.setFailure(new ConnectionManagerException(ConnectionManagerErrorCode.LOCAL_RESTRICTIONS,
-                    "Maximum number of active connections reached: " + activeConnections.size()));
+                    "Maximum number of active connections reached: " + activeConnectionCount));
             prepareForConnection.failure(invocation, null, "Error: " + invocation.getFailure().getMessage());
         } else {
             logger.debug("Creating new connection ID {} with peer: {}", localConnectionID, peerService);
@@ -249,31 +304,45 @@ public abstract class AbstractPeeringConnectionManagerService extends Connection
     /**
      * Close the connection with the peer, remove the connection details.
      */
-    public synchronized void closeConnectionWithPeer(ControlPoint controlPoint, Service<?, ?> peerService,
-            int connectionID) throws ActionException {
+    public void closeConnectionWithPeer(ControlPoint controlPoint, Service<?, ?> peerService, int connectionID)
+            throws ActionException {
         closeConnectionWithPeer(controlPoint, peerService, getCurrentConnectionInfo(connectionID));
     }
 
     /**
      * Close the connection with the peer, remove the connection details.
+     * <p>
+     * Do not call this method while holding the monitor of this service, see {@link #createConnectionWithPeer}.
+     * </p>
      */
-    public synchronized void closeConnectionWithPeer(final ControlPoint controlPoint, final Service<?, ?> peerService,
+    public void closeConnectionWithPeer(final ControlPoint controlPoint, final Service<?, ?> peerService,
             final ConnectionInfo connectionInfo) throws ActionException {
 
-        // It is important that you synchronize the whole procedure
+        // While the peer is called without holding the monitor, the connection can also be closed by an action. Its
+        // identifier stays reserved, so it is not another connection that is removed afterwards.
+        final Integer connectionID = connectionInfo.getConnectionID();
+        synchronized (this) {
+            reservedConnectionIDs.add(connectionID);
+        }
         logger.debug("Closing connection ID {} with peer: {}", connectionInfo.getConnectionID(), peerService);
-        new ConnectionComplete(peerService, controlPoint, connectionInfo.getPeerConnectionID()) {
+        try {
+            new ConnectionComplete(peerService, controlPoint, connectionInfo.getPeerConnectionID()) {
 
-            @Override
-            public void success(ActionInvocation invocation) {
-                removeConnection(connectionInfo.getConnectionID());
-            }
+                @Override
+                public void success(ActionInvocation invocation) {
+                    removeConnection(connectionID);
+                }
 
-            @Override
-            public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
-                AbstractPeeringConnectionManagerService.this.peerFailure(invocation, operation, defaultMsg);
+                @Override
+                public void failure(ActionInvocation invocation, UpnpResponse operation, String defaultMsg) {
+                    AbstractPeeringConnectionManagerService.this.peerFailure(invocation, operation, defaultMsg);
+                }
+            }.run(); // Synchronous execution!
+        } finally {
+            synchronized (this) {
+                reservedConnectionIDs.remove(connectionID);
             }
-        }.run(); // Synchronous execution!
+        }
     }
 
     protected abstract ConnectionInfo createConnection(int connectionID, int peerConnectionId,

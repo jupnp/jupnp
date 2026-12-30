@@ -412,5 +412,8 @@ If you override `SAXParser.create()` or `DOMParser.createFactory(...)` to use yo
 - `AbstractPeeringConnectionManagerService` accepts 32 active connections, and then fails with the error `704`.
   Override `getMaxActiveConnections()` to change this.
   Override `getMaxArgumentLength()` if your control points send arguments of more than 1024 characters.
+- `createConnectionWithPeer()` and `closeConnectionWithPeer()` no longer hold the monitor of the service while the peer is called, so other threads can change the connections in the meantime.
+  Your `peerFailure()` method is also called without the monitor, use your own synchronization there if you need it.
+  Do not call these methods in a `synchronized` method of the service, actions can't be executed until the peer has answered.
 - `PortMappingListener` configures at most 32 gateways.
   Use the constructor with the `maxGateways` parameter to change this.

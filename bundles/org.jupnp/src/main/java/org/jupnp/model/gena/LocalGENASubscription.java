@@ -107,9 +107,7 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
 
             // Preserve "last sent" state for future moderation
             lastSentTimestamp.put(value.getStateVariable().getName(), currentTime);
-            if (value.getStateVariable().isModeratedNumericType()) {
-                lastSentNumericValue.put(value.getStateVariable().getName(), Long.valueOf(value.toString()));
-            }
+            updateLastSentNumericValue(value);
         }
 
         this.subscriptionId = SubscriptionIdHeader.PREFIX + UUID.randomUUID();
@@ -209,13 +207,27 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
                 // Apply moderation when the service changes. Time spent waiting for sequence zero
                 // or previous batches must not change which deltas qualify for notification.
                 lastSentTimestamp.put(name, currentTime);
-                if (newValue.getStateVariable().isModeratedNumericType()) {
-                    lastSentNumericValue.put(name, Long.valueOf(newValue.toString()));
-                }
+                updateLastSentNumericValue(newValue);
             }
         }
 
         return changes;
+    }
+
+    /**
+     * Remembers the number that was sent for a state variable with a minimum delta. A state variable can have no
+     * value (it is sent as an empty string), in which case there is no number to compare the next value with.
+     */
+    private void updateLastSentNumericValue(StateVariableValue value) {
+        StateVariable stateVariable = value.getStateVariable();
+        if (!stateVariable.isModeratedNumericType()) {
+            return;
+        }
+        if (value.getValue() == null) {
+            lastSentNumericValue.remove(stateVariable.getName());
+        } else {
+            lastSentNumericValue.put(stateVariable.getName(), Long.valueOf(value.toString()));
+        }
     }
 
     private void setCurrentValues(Collection<StateVariableValue> changes) {
@@ -265,7 +277,9 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
                 }
             }
 
-            if (stateVariable.isModeratedNumericType() && lastSentNumericValue.get(stateVariableName) != null) {
+            // The minimum delta applies between two numbers, a state variable without a value is always sent
+            if (stateVariable.isModeratedNumericType() && stateVariableValue.getValue() != null
+                    && lastSentNumericValue.get(stateVariableName) != null) {
 
                 long oldValue = lastSentNumericValue.get(stateVariableName);
                 long newValue = Long.parseLong(stateVariableValue.toString());

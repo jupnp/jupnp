@@ -273,6 +273,33 @@ class UtilTest {
         assertEquals("ac", XMLUtil.getTextContent(fooEl));
     }
 
+    @Test
+    void printDOMInvalidXMLChars() throws Exception {
+        Document dom = documentBuilder.newDocument();
+
+        Element fooEl = dom.createElement("foo");
+        dom.appendChild(fooEl);
+
+        Element barEl = XMLUtil.appendNewElement(dom, fooEl, "bar", "a\u0001b\u001Fc<&>\uFFFE\uD800");
+        barEl.setAttribute("baz", "1\u00002\uFFFF3");
+
+        // Parsing fails if the characters which are not allowed in XML 1.0 are printed as they are
+        Document parsed = documentBuilder.parse(new InputSource(new StringReader(XMLUtil.documentToString(dom))));
+
+        Element parsedBarEl = (Element) parsed.getDocumentElement().getFirstChild();
+        assertEquals("a\uFFFDb\uFFFDc<&>\uFFFD\uFFFD", XMLUtil.getTextContent(parsedBarEl));
+        assertEquals("1\uFFFD2\uFFFD3", parsedBarEl.getAttribute("baz"));
+    }
+
+    @Test
+    void replaceInvalidXMLChars() {
+        String valid = "a\tb\r\nc \uD83D\uDE00 \uFFFD";
+        assertSame(valid, XMLUtil.replaceInvalidChars(valid));
+
+        assertEquals("a\uFFFDb\uFFFDc\uFFFDd\uD83D\uDE00\uFFFD",
+                XMLUtil.replaceInvalidChars("a\u0000b\u000Bc\uDE00d\uD83D\uDE00\uD83D"));
+    }
+
     public static String documentToString(Document document) throws Exception {
         TransformerFactory transFactory = TransformerFactory.newInstance();
         Transformer transformer = transFactory.newTransformer();

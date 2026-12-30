@@ -16,6 +16,8 @@
 package org.jupnp.support.avtransport;
 
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.function.Function;
 
 import org.jupnp.binding.annotations.UpnpAction;
 import org.jupnp.binding.annotations.UpnpInputArgument;
@@ -27,9 +29,11 @@ import org.jupnp.binding.annotations.UpnpStateVariable;
 import org.jupnp.binding.annotations.UpnpStateVariables;
 import org.jupnp.internal.compat.java.beans.PropertyChangeSupport;
 import org.jupnp.model.ModelUtil;
+import org.jupnp.model.types.InvalidValueException;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.support.avtransport.lastchange.AVTransportLastChangeParser;
 import org.jupnp.support.avtransport.lastchange.AVTransportVariable;
+import org.jupnp.support.lastchange.EventedValueURI;
 import org.jupnp.support.lastchange.LastChange;
 import org.jupnp.support.lastchange.LastChangeDelegator;
 import org.jupnp.support.model.DeviceCapabilities;
@@ -145,7 +149,8 @@ public abstract class AbstractAVTransportService implements LastChangeDelegator 
         PositionInfo positionInfo = getPositionInfo(instanceId);
         DeviceCapabilities deviceCaps = getDeviceCapabilities(instanceId);
 
-        lc.setEventedValue(instanceId, new AVTransportVariable.AVTransportURI(URI.create(mediaInfo.getCurrentURI())),
+        lc.setEventedValue(instanceId,
+                toURIVariable(mediaInfo.getCurrentURI(), AVTransportVariable.AVTransportURI::new),
                 new AVTransportVariable.AVTransportURIMetaData(mediaInfo.getCurrentURIMetaData()),
                 new AVTransportVariable.CurrentMediaDuration(mediaInfo.getMediaDuration()),
                 new AVTransportVariable.CurrentPlayMode(transportSettings.getPlayMode()),
@@ -153,9 +158,9 @@ public abstract class AbstractAVTransportService implements LastChangeDelegator 
                 new AVTransportVariable.CurrentTrack(positionInfo.getTrack()),
                 new AVTransportVariable.CurrentTrackDuration(positionInfo.getTrackDuration()),
                 new AVTransportVariable.CurrentTrackMetaData(positionInfo.getTrackMetaData()),
-                new AVTransportVariable.CurrentTrackURI(URI.create(positionInfo.getTrackURI())),
+                toURIVariable(positionInfo.getTrackURI(), AVTransportVariable.CurrentTrackURI::new),
                 new AVTransportVariable.CurrentTransportActions(getCurrentTransportActions(instanceId)),
-                new AVTransportVariable.NextAVTransportURI(URI.create(mediaInfo.getNextURI())),
+                toURIVariable(mediaInfo.getNextURI(), AVTransportVariable.NextAVTransportURI::new),
                 new AVTransportVariable.NextAVTransportURIMetaData(mediaInfo.getNextURIMetaData()),
                 new AVTransportVariable.NumberOfTracks(mediaInfo.getNumberOfTracks()),
                 new AVTransportVariable.PossiblePlaybackStorageMedia(deviceCaps.getPlayMedia()),
@@ -163,9 +168,40 @@ public abstract class AbstractAVTransportService implements LastChangeDelegator 
                 new AVTransportVariable.PossibleRecordStorageMedia(deviceCaps.getRecMedia()),
                 new AVTransportVariable.RecordMediumWriteStatus(mediaInfo.getWriteStatus()),
                 new AVTransportVariable.RecordStorageMedium(mediaInfo.getRecordMedium()),
-                new AVTransportVariable.TransportPlaySpeed(transportInfo.getCurrentSpeed()),
+                toTransportPlaySpeed(transportInfo.getCurrentSpeed()),
                 new AVTransportVariable.TransportState(transportInfo.getCurrentTransportState()),
                 new AVTransportVariable.TransportStatus(transportInfo.getCurrentTransportStatus()));
+    }
+
+    /**
+     * The URIs are of 'string' datatype and are set by control points, so they can be missing or not a valid URI. A
+     * missing one is evented as an empty string, which means that no resource is set. One that is not valid is left out
+     * of the event.
+     */
+    private static <V extends EventedValueURI> V toURIVariable(String uri, Function<URI, V> variable) {
+        if (uri == null) {
+            return variable.apply(null);
+        }
+        try {
+            return variable.apply(new URI(uri));
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The speed is of 'string' datatype and is set by control points with "Play", so it can be missing or not a valid
+     * speed. Such a value is left out of the event instead of failing the whole current state.
+     */
+    private static AVTransportVariable.TransportPlaySpeed toTransportPlaySpeed(String speed) {
+        if (speed == null) {
+            return null;
+        }
+        try {
+            return new AVTransportVariable.TransportPlaySpeed(speed);
+        } catch (InvalidValueException e) {
+            return null;
+        }
     }
 
     public PropertyChangeSupport getPropertyChangeSupport() {

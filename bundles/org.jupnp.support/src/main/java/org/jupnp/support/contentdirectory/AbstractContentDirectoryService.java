@@ -118,11 +118,23 @@ public abstract class AbstractContentDirectoryService {
      * This will notify clients that their view of the content directory is potentially
      * outdated and has to be refreshed.
      * </p>
+     * <p>
+     * Do not call this method while holding the monitor of this service, for example in a <code>synchronized</code>
+     * method: an action that is executed at the same time could prevent the notification.
+     * </p>
      */
-    protected synchronized void changeSystemUpdateID() {
-        Long oldUpdateID = getSystemUpdateID().getValue();
-        systemUpdateID.increment(true);
-        getPropertyChangeSupport().firePropertyChange("SystemUpdateID", oldUpdateID, getSystemUpdateID().getValue());
+    protected void changeSystemUpdateID() {
+        Long oldUpdateID;
+        Long newUpdateID;
+        synchronized (this) {
+            oldUpdateID = getSystemUpdateID().getValue();
+            systemUpdateID.increment(true);
+            newUpdateID = getSystemUpdateID().getValue();
+        }
+        // Not while holding the monitor: the listener needs the lock of the service manager, which a thread executing
+        // an
+        // action holds while it waits for the monitor
+        getPropertyChangeSupport().firePropertyChange("SystemUpdateID", oldUpdateID, newUpdateID);
     }
 
     @UpnpAction(out = {

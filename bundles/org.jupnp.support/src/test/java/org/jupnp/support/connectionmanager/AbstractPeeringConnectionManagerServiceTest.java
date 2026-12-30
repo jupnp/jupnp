@@ -17,15 +17,20 @@ package org.jupnp.support.connectionmanager;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.binding.annotations.AnnotationLocalServiceBinder;
 import org.jupnp.model.DefaultServiceManager;
+import org.jupnp.model.ServiceManager;
 import org.jupnp.model.ServiceReference;
+import org.jupnp.model.action.ActionException;
 import org.jupnp.model.action.ActionInvocation;
 import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.model.meta.DeviceDetails;
@@ -125,6 +130,138 @@ class AbstractPeeringConnectionManagerServiceTest {
         assertEquals(0, service.peerFailures.size());
     }
 
+    /**
+     * The peer decides how long it takes to prepare or complete a connection. Actions must be executed in the meantime,
+     * and an action must not prevent that the changed connections are evented.
+     */
+    @Test
+    void executesActionsAndFiresEventsWhilePeerIsCalled() throws Exception {
+        PeeringService service = new PeeringService();
+        LocalService<PeeringService> localService = createLocalService("local", service);
+        PeeringService peer = new PeeringService();
+        LocalService<PeeringService> peerService = createLocalService("peer", peer);
+        List<String> events = new CopyOnWriteArrayList<>();
+        localService.getManager().getPropertyChangeSupport().addPropertyChangeListener(event -> {
+            if (ServiceManager.EVENTED_STATE_VARIABLES.equals(event.getPropertyName())) {
+                for (Object value : (Collection<?>) event.getNewValue()) {
+                    events.add(value.toString());
+                }
+            }
+        });
+        List<Boolean> executed = new CopyOnWriteArrayList<>();
+        peer.work = () -> {
+            ActionInvocation<LocalService> invocation = new ActionInvocation<>(
+                    localService.getAction("GetProtocolInfo"));
+            Thread controlPoint = new Thread(
+                    () -> localService.getExecutor(invocation.getAction()).execute(invocation));
+            controlPoint.start();
+            try {
+                controlPoint.join(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            executed.add(!controlPoint.isAlive() && invocation.getFailure() == null);
+        };
+
+        int connectionID = service.createConnectionWithPeer(localService.getReference(), null, peerService,
+                PROTOCOL_INFO, ConnectionInfo.Direction.Input);
+        assertEquals(List.of("0"), events);
+
+        service.closeConnectionWithPeer(null, peerService, connectionID);
+        assertEquals(List.of("0", ""), events);
+        assertEquals(List.of(true, true), executed);
+        assertEquals(0, service.peerFailures.size());
+    }
+
+    @Test
+    void connectionInCreationKeepsItsIdentifierAndCountsForTheLimit() throws Exception {
+        PeeringService service = new PeeringService() {
+            @Override
+            protected int getMaxActiveConnections() {
+                return 2;
+            }
+        };
+        PeeringService peer = new PeeringService();
+        LocalService<PeeringService> peerService = createLocalService("peer", peer);
+        List<Integer> otherConnectionIDs = new ArrayList<>();
+        List<Integer> errorCodes = new ArrayList<>();
+        peer.work = () -> {
+            for (int i = 0; i < 2; i++) {
+                try {
+                    otherConnectionIDs
+                            .add(service.prepareForConnection(PROTOCOL_INFO, null, 0, "Input").getConnectionID());
+                } catch (ActionException e) {
+                    errorCodes.add(e.getErrorCode());
+                }
+            }
+        };
+
+        int connectionID = service.createConnectionWithPeer(
+                new ServiceReference("uuid:local/urn:upnp-org:serviceId:ConnectionManager"), null, peerService,
+                PROTOCOL_INFO, ConnectionInfo.Direction.Input);
+
+        assertEquals(0, connectionID);
+        assertEquals(List.of(1), otherConnectionIDs);
+        assertEquals(List.of(ConnectionManagerErrorCode.LOCAL_RESTRICTIONS.getCode()), errorCodes);
+        assertEquals(2, service.getCurrentConnectionIDs().size());
+    }
+
+    /**
+     * The action is optional, and the peer chooses what its service description contains.
+     */
+    @Test
+    void peerWithoutPrepareForConnectionKeepsNothingReserved() throws Exception {
+        PeeringService service = new PeeringService() {
+            @Override
+            protected int getMaxActiveConnections() {
+                return 1;
+            }
+        };
+        LocalService<ConnectionManagerService> peerService = new AnnotationLocalServiceBinder()
+                .read(ConnectionManagerService.class);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createConnectionWithPeer(
+                        new ServiceReference("uuid:local/urn:upnp-org:serviceId:ConnectionManager"), null, peerService,
+                        PROTOCOL_INFO, ConnectionInfo.Direction.Input));
+
+        assertEquals(0, service.getNewConnectionId());
+        assertEquals(0, service.prepareForConnection(PROTOCOL_INFO, null, 0, "Input").getConnectionID());
+    }
+
+    /**
+     * Anyone can complete a connection and prepare another one while the peer is still completing the first one, which
+     * must not remove the other connection.
+     */
+    @Test
+    void completedConnectionDoesNotRemoveAnotherConnection() throws Exception {
+        PeeringService service = new PeeringService();
+        PeeringService peer = new PeeringService();
+        LocalService<PeeringService> peerService = createLocalService("peer", peer);
+        int connectionID = service.createConnectionWithPeer(
+                new ServiceReference("uuid:local/urn:upnp-org:serviceId:ConnectionManager"), null, peerService,
+                PROTOCOL_INFO, ConnectionInfo.Direction.Input);
+        List<ConnectionInfo> otherConnections = new ArrayList<>();
+        peer.work = () -> {
+            try {
+                service.connectionComplete(connectionID);
+                otherConnections.add(service.prepareForConnection(PROTOCOL_INFO, null, 0, "Input"));
+            } catch (ActionException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        service.closeConnectionWithPeer(null, peerService, connectionID);
+
+        assertEquals(1, otherConnections.size());
+        assertEquals(1, service.getCurrentConnectionIDs().size());
+        assertSame(otherConnections.get(0),
+                service.getCurrentConnectionInfo(otherConnections.get(0).getConnectionID()));
+        // No identifier stays reserved
+        service.connectionComplete(otherConnections.get(0).getConnectionID());
+        assertEquals(0, service.getNewConnectionId());
+    }
+
     @Test
     void prepareForConnectionRejectsOversizedRemoteProtocolInfo() {
         PeeringService service = new PeeringService();
@@ -151,7 +288,25 @@ class AbstractPeeringConnectionManagerServiceTest {
         assertEquals(connections, service.getCurrentConnectionIDs().size());
     }
 
+    private static LocalService<PeeringService> createLocalService(String udn, PeeringService implementation)
+            throws Exception {
+        LocalService<PeeringService> service = new AnnotationLocalServiceBinder().read(PeeringService.class);
+        service.setManager(new DefaultServiceManager<>(service, PeeringService.class) {
+            @Override
+            protected PeeringService createServiceInstance() {
+                return implementation;
+            }
+        });
+        new LocalDevice(new DeviceIdentity(new UDN(udn)), new UDADeviceType("MediaRenderer", 1), new DeviceDetails(udn),
+                service);
+        return service;
+    }
+
     static class PeeringService extends AbstractPeeringConnectionManagerService {
+
+        // What this service does as the peer while it prepares or completes a connection
+        volatile Runnable work = () -> {
+        };
 
         final List<ActionInvocation<?>> peerFailures = new ArrayList<>();
         final List<UpnpResponse> peerFailureResponses = new ArrayList<>();
@@ -160,12 +315,14 @@ class AbstractPeeringConnectionManagerServiceTest {
         @Override
         protected ConnectionInfo createConnection(int connectionID, int peerConnectionId,
                 ServiceReference peerConnectionManager, ConnectionInfo.Direction direction, ProtocolInfo protocolInfo) {
+            work.run();
             return new ConnectionInfo(connectionID, 0, 0, protocolInfo, peerConnectionManager, peerConnectionId,
                     direction, ConnectionInfo.Status.OK);
         }
 
         @Override
         protected void closeConnection(ConnectionInfo connectionInfo) {
+            work.run();
         }
 
         @Override

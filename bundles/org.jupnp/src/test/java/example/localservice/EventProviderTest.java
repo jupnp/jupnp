@@ -399,4 +399,76 @@ class EventProviderTest extends EventSubscriptionTest {
 
         assertEquals(0, upnpService.getRouter().getSentStreamRequestMessages().size());
     }
+
+    @Test
+    void moderateMinDeltaWithoutValue() throws Exception {
+
+        MockUpnpService upnpService = createMockUpnpService();
+
+        // Register local device and its service
+        LocalDevice device = BinaryLightSampleData.createDevice(SwitchPowerModerated.class);
+        upnpService.getRegistry().addDevice(device);
+
+        LocalService service = SampleData.getFirstService(device);
+
+        final List<String> events = new ArrayList<>();
+        final List<String> laterEvents = new ArrayList<>();
+        SubscriptionCallback callback = createMinDeltaCallback(service, events);
+        upnpService.getControlPoint().execute(callback);
+
+        Object serviceImpl = service.getManager().getImplementation();
+
+        // A state variable without a value is not moderated, it is sent as an empty value
+        Reflections.set(Reflections.getField(serviceImpl.getClass(), "moderatedMinDeltaVar"), serviceImpl, null);
+        service.getManager().getPropertyChangeSupport().firePropertyChange("ModeratedMinDeltaVar", 1, null);
+
+        // The service still accepts subscriptions, the initial event has the empty value
+        SubscriptionCallback laterCallback = createMinDeltaCallback(service, laterEvents);
+        upnpService.getControlPoint().execute(laterCallback);
+
+        // There is no number the next value could be compared with, although the delta to the last number is 1
+        Reflections.set(Reflections.getField(serviceImpl.getClass(), "moderatedMinDeltaVar"), serviceImpl, 2);
+        service.getManager().getPropertyChangeSupport().firePropertyChange("ModeratedMinDeltaVar", null, 2);
+
+        // Moderation continues with that number
+        Reflections.set(Reflections.getField(serviceImpl.getClass(), "moderatedMinDeltaVar"), serviceImpl, 3);
+        service.getManager().getPropertyChangeSupport().firePropertyChange("ModeratedMinDeltaVar", 2, 3);
+
+        callback.end();
+        laterCallback.end();
+
+        assertEquals(List.of("established", "1", "", "2", "ended"), events);
+        assertEquals(List.of("established", "", "2", "ended"), laterEvents);
+    }
+
+    private SubscriptionCallback createMinDeltaCallback(LocalService service, List<String> events) {
+        return new SubscriptionCallback(service) {
+
+            @Override
+            protected void failed(GENASubscription subscription, UpnpResponse responseStatus, Exception exception,
+                    String defaultMsg) {
+                events.add("failed: " + defaultMsg);
+            }
+
+            @Override
+            public void established(GENASubscription subscription) {
+                events.add("established");
+            }
+
+            @Override
+            public void ended(GENASubscription subscription, CancelReason reason, UpnpResponse responseStatus) {
+                events.add("ended");
+            }
+
+            @Override
+            public void eventReceived(GENASubscription subscription) {
+                events.add(subscription.getCurrentValues().get("ModeratedMinDeltaVar").toString());
+            }
+
+            @Override
+            public void eventsMissed(GENASubscription subscription, int numberOfMissedEvents) {
+                events.add("missed: " + numberOfMissedEvents);
+            }
+        };
+    }
 }
