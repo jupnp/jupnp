@@ -68,6 +68,13 @@ public class ReceivingSearchResponse extends ReceivingAsync<IncomingSearchRespon
         RemoteDeviceIdentity rdIdentity = new RemoteDeviceIdentity(getInputMessage());
         logger.trace("Received device search response: {}", rdIdentity);
 
+        UpnpServiceConfiguration conf = getUpnpService().getConfiguration();
+        if (rdIdentity.getMaxAgeSeconds() == null && (conf == null || conf.getRemoteDeviceMaxAgeSeconds() == null)) {
+            // Not even the expiration of a device that is already known can be updated
+            logger.trace("Ignoring message without max-age header: {}", getInputMessage());
+            return;
+        }
+
         if (getUpnpService().getRegistry().update(rdIdentity)) {
             RemoteDevice registeredDevice = getUpnpService().getRegistry().getRemoteDevice(udn, false);
             if (registeredDevice == null || !RetrieveRemoteDescriptors.isDescriptorRetryDue(registeredDevice)) {
@@ -107,7 +114,6 @@ public class ReceivingSearchResponse extends ReceivingAsync<IncomingSearchRespon
             return;
         }
 
-        UpnpServiceConfiguration conf = getUpnpService().getConfiguration();
         if (conf != null) {
             Executor executor = conf.getAsyncProtocolExecutor();
             if (executor != null) {

@@ -148,7 +148,7 @@ public class StateVariableTypeDetails implements Validatable {
                         "Allowed value list of state variable can not also be restricted with allowed value range"));
             }
 
-            if (!Datatype.Builtin.STRING.equals(getDatatype().getBuiltin())) {
+            if (getDatatype() != null && !Datatype.Builtin.STRING.equals(getDatatype().getBuiltin())) {
                 errors.add(new ValidationError(getClass(), "allowedValues",
                         "Allowed value list of state variable only available for string datatype, not: "
                                 + getDatatype()));

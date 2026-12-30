@@ -110,6 +110,14 @@ public class ReceivingSearch extends ReceivingAsync<IncomingSearchRequest> {
 
     @Override
     public void run() {
+        try {
+            scheduleExecution();
+        } catch (RuntimeException e) {
+            executionFailed(e);
+        }
+    }
+
+    private void scheduleExecution() {
         if (!getInputMessage().isMANSSDPDiscover()) {
             logger.trace("Invalid search request, no or invalid MAN ssdp:discover header: {}", getInputMessage());
             return;

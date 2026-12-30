@@ -15,7 +15,11 @@
  */
 package org.jupnp.protocol;
 
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
 import org.jupnp.UpnpService;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.transport.RouterException;
@@ -36,6 +40,10 @@ import org.slf4j.LoggerFactory;
  * @author Christian Bauer
  */
 public abstract class ReceivingAsync<M extends UpnpMessage> implements Runnable {
+
+    // Remote hosts choose how often a protocol fails, so only one failure within this time is logged as a warning
+    private static final long FAILURE_WARNING_INTERVAL = TimeUnit.MINUTES.toNanos(1);
+    private static final AtomicLong NEXT_FAILURE_WARNING = new AtomicLong(System.nanoTime());
 
     private final Logger logger = LoggerFactory.getLogger(UpnpService.class);
 
@@ -64,6 +72,9 @@ public abstract class ReceivingAsync<M extends UpnpMessage> implements Runnable 
         } catch (InterruptedException e) {
             logger.info("Protocol wait before execution interrupted (on shutdown?): {}", getClass().getSimpleName());
             proceed = false;
+        } catch (RuntimeException e) {
+            executionFailed(e);
+            proceed = false;
         }
 
         if (proceed) {
@@ -74,11 +85,29 @@ public abstract class ReceivingAsync<M extends UpnpMessage> implements Runnable 
                 if (cause instanceof InterruptedException) {
                     logger.info("Interrupted protocol '{}'", getClass().getSimpleName(), e);
                 } else {
-                    throw new RuntimeException(
-                            "Fatal error while executing protocol '" + getClass().getSimpleName() + "'", e);
+                    executionFailed(e);
                 }
             }
         }
+    }
+
+    /**
+     * Called when waiting or executing failed with anything but an interruption, by default the failure is logged.
+     * <p>
+     * An asynchronous protocol is the task of an executor and handles a message of a remote host, so an exception must
+     * not leave it: nobody handles it there, it ends the thread, and on Android the application with it.
+     * </p>
+     *
+     * @param e The reason of the failure.
+     */
+    protected void executionFailed(Exception e) {
+        long now = System.nanoTime();
+        long nextWarning = NEXT_FAILURE_WARNING.get();
+        if (now - nextWarning >= 0 && NEXT_FAILURE_WARNING.compareAndSet(nextWarning, now + FAILURE_WARNING_INTERVAL)) {
+            logger.warn("Failure while executing protocol '{}', logging others on debug level for a minute: {}",
+                    getClass().getSimpleName(), ModelUtil.toDiagnosticString(Exceptions.unwrap(e)));
+        }
+        logger.debug("Failure while executing protocol '{}'", getClass().getSimpleName(), e);
     }
 
     /**

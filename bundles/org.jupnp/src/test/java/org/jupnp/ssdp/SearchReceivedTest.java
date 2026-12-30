@@ -387,7 +387,7 @@ class SearchReceivedTest {
                     throw new IllegalStateException("Scheduling failed");
                 }
             };
-            assertThrows(IllegalStateException.class, prot::run);
+            assertDoesNotThrow(prot::run);
         }
         assertEquals(0, upnpService.getRouter().getOutgoingDatagramMessages().size());
 

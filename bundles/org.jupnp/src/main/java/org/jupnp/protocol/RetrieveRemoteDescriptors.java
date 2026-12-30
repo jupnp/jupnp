@@ -34,6 +34,7 @@ import org.jupnp.binding.xml.DescriptorBindingException;
 import org.jupnp.binding.xml.DeviceDescriptorBinder;
 import org.jupnp.binding.xml.ServiceDescriptorBinder;
 import org.jupnp.model.Constants;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.message.StreamRequestMessage;
@@ -154,7 +155,9 @@ public class RetrieveRemoteDescriptors implements Runnable {
                         retry.nextServiceIndex, retry.describedServices));
             }
             describe();
-        } catch (RouterException e) {
+        } catch (RouterException | RuntimeException | StackOverflowError | OutOfMemoryError e) {
+            // The remote device chooses what is retrieved and parsed. An unchecked exception must not leave this task
+            // either, it ends the thread of the executor, and on Android the application with it.
             logger.warn("Descriptor retrieval failed: {}", deviceURL, e);
         } finally {
             activeRetrievals.remove(location);
@@ -301,6 +304,24 @@ public class RetrieveRemoteDescriptors implements Runnable {
             logger.warn("Adding hydrated device to registry failed: {}", rd, e);
             if (describedDevice != null && notifiedStart) {
                 getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice, e);
+            }
+
+        } catch (RuntimeException e) {
+            logger.warn("Processing the descriptors of the device failed: {}",
+                    ModelUtil.toDiagnosticString(rd.getIdentity().getDescriptorURL()), e);
+            if (describedDevice != null && notifiedStart) {
+                getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice, e);
+            }
+
+        } catch (StackOverflowError | OutOfMemoryError e) {
+            // The remote device chooses the size and the structure of its descriptors, and a DOM parser can call
+            // itself for every nested element, as the one of Android does. Without the stack trace, which is
+            // as deep as the descriptor.
+            logger.warn("Processing the descriptors of the device failed: {}: {}",
+                    ModelUtil.toDiagnosticString(rd.getIdentity().getDescriptorURL()), e.toString());
+            if (describedDevice != null && notifiedStart) {
+                getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice,
+                        new DescriptorBindingException("Processing the descriptors of the device failed", e));
             }
         }
     }
@@ -536,7 +557,15 @@ public class RetrieveRemoteDescriptors implements Runnable {
             return null;
         }
 
-        StreamRequestMessage serviceDescRetrievalMsg = new StreamRequestMessage(UpnpRequest.Method.GET, descriptorURL);
+        StreamRequestMessage serviceDescRetrievalMsg;
+        try {
+            serviceDescRetrievalMsg = new StreamRequestMessage(UpnpRequest.Method.GET, descriptorURL);
+        } catch (IllegalArgumentException e) {
+            // Not every URL is a valid URI
+            logger.warn("Service descriptor retrieval failed, invalid URL: {}",
+                    ModelUtil.toDiagnosticString(descriptorURL));
+            return null;
+        }
 
         // Extra headers
         UpnpHeaders headers = config.getDescriptorRetrievalHeaders(service.getDevice().getIdentity());

@@ -153,7 +153,7 @@ public abstract class PooledXmlProcessor {
 
             if (inputSource != null) {
                 builder.setEntityResolver(XmlParserSecurity.REJECT_EXTERNAL_ENTITIES);
-                return builder.parse(inputSource);
+                return parse(builder, inputSource);
             }
 
             return builder.newDocument();
@@ -161,6 +161,19 @@ public abstract class PooledXmlProcessor {
             if (inputSource == null) {
                 returnBuilder(builder);
             }
+        }
+    }
+
+    /**
+     * The remote peer chooses the size and the structure of the document, and a DOM parser can call itself for every
+     * nested element, as the one of Android does. A document it can't process is handled like an invalid one.
+     */
+    private static Document parse(DocumentBuilder builder, InputSource inputSource) throws SAXException, IOException {
+        try {
+            return builder.parse(inputSource);
+        } catch (StackOverflowError | OutOfMemoryError e) {
+            // Without the stack trace, which is as deep as the document
+            throw new SAXException("Parsing the document failed: " + e);
         }
     }
 

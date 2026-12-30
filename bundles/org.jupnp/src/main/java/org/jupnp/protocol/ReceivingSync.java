@@ -74,6 +74,14 @@ public abstract class ReceivingSync<IN extends StreamRequestMessage, OUT extends
     protected abstract OUT executeSync() throws RouterException;
 
     /**
+     * Rethrows the failure: the transport which runs this protocol has to answer the request with an error.
+     */
+    @Override
+    protected void executionFailed(Exception e) {
+        throw new RuntimeException("Fatal error while executing protocol '" + getClass().getSimpleName() + "'", e);
+    }
+
+    /**
      * Called by the client of this protocol after the returned response has been successfully delivered.
      * <p>
      * NOOP by default.
