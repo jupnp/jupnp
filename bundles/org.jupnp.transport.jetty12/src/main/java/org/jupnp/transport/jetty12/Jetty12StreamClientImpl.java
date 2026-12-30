@@ -16,12 +16,16 @@
 package org.jupnp.transport.jetty12;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import org.eclipse.jetty.client.BufferingResponseListener;
 import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.Result;
 import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpCookieStore;
 import org.eclipse.jetty.http.HttpHeader;
@@ -80,7 +84,7 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
         httpClient.setDestinationIdleTimeout(TimeUnit.SECONDS.toMillis(10));
 
         // Jetty's default of -1 means unlimited, the client would buffer header and trailer fields for as long as
-        // the peer keeps sending them. Only the response body is limited (by Request#send()).
+        // the peer keeps sending them. Only the response body is limited (by BufferingResponseListener).
         httpClient.setMaxResponseHeadersSize(MAX_RESPONSE_HEADERS_SIZE);
 
         int cpus = Runtime.getRuntime().availableProcessors();
@@ -174,7 +178,7 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
         return () -> {
             logger.trace("Sending HTTP request: {}", requestMessage);
             try {
-                final ContentResponse httpResponse = request.send();
+                final ContentResponse httpResponse = send(request);
 
                 logger.trace("Received HTTP response: {}", httpResponse.getReason());
 
@@ -210,6 +214,35 @@ public class Jetty12StreamClientImpl extends AbstractStreamClient<StreamClientCo
                 throw e;
             }
         };
+    }
+
+    /**
+     * Sends the request and waits for the complete response, like {@link Request#send()}.
+     * <p>
+     * That method retains the network buffer of every received fragment until the response is complete, and the peer
+     * decides how small the fragments are. The listener used here copies the content of the fragments instead.
+     * </p>
+     */
+    private static ContentResponse send(Request request) throws InterruptedException, ExecutionException {
+        CompletableFuture<ContentResponse> completable = new CompletableFuture<>();
+        request.send(new BufferingResponseListener() {
+            @Override
+            public void onComplete(Result result) {
+                if (result.isFailed()) {
+                    completable.completeExceptionally(result.getFailure());
+                } else {
+                    completable.complete(
+                            ContentResponse.from(result.getResponse(), getContent(), getMediaType(), getEncoding()));
+                }
+            }
+        });
+        try {
+            return completable.get();
+        } catch (InterruptedException e) {
+            // Nobody is waiting for the response anymore
+            request.abort(e);
+            throw e;
+        }
     }
 
     @Override

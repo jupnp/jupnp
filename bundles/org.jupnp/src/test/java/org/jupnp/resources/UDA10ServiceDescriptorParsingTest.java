@@ -17,6 +17,8 @@ package org.jupnp.resources;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,7 @@ import org.jupnp.data.SampleServiceOne;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteService;
+import org.jupnp.model.meta.StateVariableAllowedValueRange;
 import org.jupnp.util.io.IO;
 
 class UDA10ServiceDescriptorParsingTest {
@@ -60,6 +63,61 @@ class UDA10ServiceDescriptorParsingTest {
         service = binder.describe(service,
                 IO.readLines(getClass().getResourceAsStream("/descriptors/service/uda10.xml")));
         SampleServiceOne.assertMatch(service, SampleData.getFirstService(SampleData.createRemoteDevice()));
+    }
+
+    /**
+     * A descriptor of unknown elements must not take a multiple of the time of any other. The time is compared with
+     * that of known elements, so this doesn't depend on the speed of the machine.
+     */
+    @Test
+    void readUDA10DescriptorWithManyUnknownElementsSAX() throws Exception {
+        long known = Long.MAX_VALUE;
+        long unknown = Long.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            known = Math.min(known, measureDescribeSAX("<name/>"));
+            unknown = Math.min(unknown, measureDescribeSAX("<xxxx/>"));
+        }
+        long limit = 10 * known + Duration.ofMillis(200).toNanos();
+        assertTrue(unknown < limit, unknown + " ns, but " + known + " ns with known elements");
+    }
+
+    private static long measureDescribeSAX(String element) throws Exception {
+        String descriptor = "<scpd xmlns=\"urn:schemas-upnp-org:service-1-0\"><serviceStateTable><stateVariable>"
+                + element.repeat(300_000) + "<name>Status</name><dataType>boolean</dataType></stateVariable>"
+                + "</serviceStateTable></scpd>";
+        RemoteService undescribed = SampleData.createUndescribedRemoteService();
+        long start = System.nanoTime();
+        RemoteService service = new UDA10ServiceDescriptorBinderSAXImpl().describe(undescribed, descriptor);
+        long duration = System.nanoTime() - start;
+        assertNotNull(service.getStateVariable("Status"));
+        return duration;
+    }
+
+    @ParameterizedTest
+    @MethodSource("getBinders")
+    void readAllowedValueRange(ServiceDescriptorBinder binder) throws Exception {
+        assertEquals(List.of(-10L, 10L, 2L), readAllowedValueRange(binder, "-10", "+10", "2"));
+        assertEquals(List.of(Long.MIN_VALUE, Long.MAX_VALUE, 1L),
+                readAllowedValueRange(binder, "-9223372036854775808", "9223372036854775807", "1"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("getBinders")
+    void readInvalidAllowedValueRange(ServiceDescriptorBinder binder) throws Exception {
+        for (String invalid : List.of("", "ten", "1.5", "-", "9223372036854775808", "1".repeat(1000))) {
+            assertEquals(List.of(0L, 10L, 1L), readAllowedValueRange(binder, invalid, "10", invalid), invalid);
+        }
+    }
+
+    private static List<Long> readAllowedValueRange(ServiceDescriptorBinder binder, String minimum, String maximum,
+            String step) throws Exception {
+        String descriptor = "<scpd xmlns=\"urn:schemas-upnp-org:service-1-0\"><serviceStateTable><stateVariable>"
+                + "<name>Level</name><dataType>i8</dataType><allowedValueRange><minimum>" + minimum
+                + "</minimum><maximum>" + maximum + "</maximum><step>" + step
+                + "</step></allowedValueRange></stateVariable></serviceStateTable></scpd>";
+        StateVariableAllowedValueRange range = binder.describe(SampleData.createUndescribedRemoteService(), descriptor)
+                .getStateVariable("Level").getTypeDetails().getAllowedValueRange();
+        return List.of(range.getMinimum(), range.getMaximum(), range.getStep());
     }
 
     @Test

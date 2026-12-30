@@ -335,20 +335,16 @@ public class UDA10ServiceDescriptorBinderSAXImpl extends UDA10ServiceDescriptorB
 
         @Override
         public void endElement(ELEMENT element) throws SAXException {
-            try {
-                switch (element) {
-                    case minimum:
-                        getInstance().minimum = Long.valueOf(getCharacters());
-                        break;
-                    case maximum:
-                        getInstance().maximum = Long.valueOf(getCharacters());
-                        break;
-                    case step:
-                        getInstance().step = Long.valueOf(getCharacters());
-                        break;
-                }
-            } catch (Exception e) {
-                // Ignore
+            switch (element) {
+                case minimum:
+                    getInstance().minimum = toLong(getCharacters(), getInstance().minimum);
+                    break;
+                case maximum:
+                    getInstance().maximum = toLong(getCharacters(), getInstance().maximum);
+                    break;
+                case step:
+                    getInstance().step = toLong(getCharacters(), getInstance().step);
+                    break;
             }
         }
 

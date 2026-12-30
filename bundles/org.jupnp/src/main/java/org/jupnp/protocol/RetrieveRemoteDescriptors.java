@@ -52,6 +52,7 @@ import org.jupnp.model.types.UDN;
 import org.jupnp.registry.RegistrationException;
 import org.jupnp.transport.Router;
 import org.jupnp.transport.RouterException;
+import org.jupnp.util.URIUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -117,6 +118,14 @@ public class RetrieveRemoteDescriptors implements Runnable {
 
         URL deviceURL = rd.getIdentity().getDescriptorURL();
         if (deviceURL == null) {
+            return;
+        }
+        String host = deviceURL.getHost();
+        if (URIUtil.parseIPLiteral(host) == null || host.indexOf('%') >= 0) {
+            // The services of such a device are not usable, see RemoteDevice#normalizeServiceURI(URI), and looking up
+            // the name can block a thread of the HTTP client for a long time. Android also looks up an IPv6 address
+            // with an unknown zone ID.
+            logger.debug("Not retrieving descriptor, location of the device is not an IP address: {}", rd);
             return;
         }
         // The number of concurrent retrievals is limited, this retrieval is deferred if it can't start now
@@ -545,9 +554,11 @@ public class RetrieveRemoteDescriptors implements Runnable {
 
         URL descriptorURL;
         try {
-            descriptorURL = service.getDevice().normalizeURI(service.getDescriptorURI());
+            descriptorURL = service.getDevice().normalizeServiceURI(service.getDescriptorURI());
         } catch (IllegalArgumentException e) {
-            logger.warn("Could not normalize service descriptor URL: {}", service.getDescriptorURI());
+            // Not a warning, the device is asked again and again if a service has no descriptor
+            logger.debug("Could not normalize service descriptor URL: {}, {}", service.getDescriptorURI(),
+                    e.getMessage());
             return null;
         }
 

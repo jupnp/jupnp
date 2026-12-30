@@ -173,7 +173,7 @@ class RetrieveRemoteDescriptorsUnresponsiveDeviceTest {
         MockUpnpService upnpService = new MockUpnpService();
         upnpService.startup();
         RemoteDevice prototype = new RemoteDevice(new RemoteDeviceIdentity(UDN.valueOf(UDN_STRING), 1800,
-                URI.create("http://localhost/desc.xml").toURL(), null, null));
+                URI.create("http://127.0.0.1/desc.xml").toURL(), null, null));
         List<URI> attempted = new ArrayList<>();
         try {
             new RetrieveRemoteDescriptors(upnpService, prototype) {
@@ -307,7 +307,7 @@ class RetrieveRemoteDescriptorsUnresponsiveDeviceTest {
     private static List<URI> describeWithUnresponsiveServices(MockUpnpService upnpService, int serviceCount,
             List<String> unresponsive) throws Exception {
         RemoteDevice prototype = new RemoteDevice(new RemoteDeviceIdentity(UDN.valueOf(UDN_STRING), 1800,
-                URI.create("http://localhost/desc.xml").toURL(), null, null));
+                URI.create("http://127.0.0.1/desc.xml").toURL(), null, null));
         AtomicLong nanos = new AtomicLong();
         List<URI> attempted = new ArrayList<>();
         new RetrieveRemoteDescriptors(upnpService, prototype) {

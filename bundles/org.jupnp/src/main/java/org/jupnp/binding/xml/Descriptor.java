@@ -15,6 +15,9 @@
  */
 package org.jupnp.binding.xml;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import org.w3c.dom.Node;
 
 /**
@@ -71,12 +74,17 @@ public abstract class Descriptor {
             eventSubURL,
             deviceList;
 
-            public static ELEMENT valueOrNullOf(String s) {
-                try {
-                    return valueOf(s);
-                } catch (IllegalArgumentException e) {
-                    return null;
+            // Descriptors may consist of unknown elements, which must not cost an exception each
+            private static final Map<String, ELEMENT> BY_NAME = new HashMap<>();
+
+            static {
+                for (ELEMENT element : values()) {
+                    BY_NAME.put(element.name(), element);
                 }
+            }
+
+            public static ELEMENT valueOrNullOf(String s) {
+                return BY_NAME.get(s);
             }
 
             public boolean equals(Node node) {
@@ -113,12 +121,17 @@ public abstract class Descriptor {
             maximum,
             step;
 
-            public static ELEMENT valueOrNullOf(String s) {
-                try {
-                    return valueOf(s);
-                } catch (IllegalArgumentException e) {
-                    return null;
+            // Descriptors may consist of unknown elements, which must not cost an exception each
+            private static final Map<String, ELEMENT> BY_NAME = new HashMap<>();
+
+            static {
+                for (ELEMENT element : values()) {
+                    BY_NAME.put(element.name(), element);
                 }
+            }
+
+            public static ELEMENT valueOrNullOf(String s) {
+                return BY_NAME.get(s);
             }
 
             public boolean equals(Node node) {

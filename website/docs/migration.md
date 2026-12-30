@@ -378,8 +378,9 @@ These limits are sufficient for normal devices, check them if a device is no lon
 - The HTTP server of jUPnP only accepts requests with an IP address or `localhost` in the `Host` header, and responds with the status `400` to others.
   Control points use the address that jUPnP advertises, which is always an IP address.
   Use an IP address if you access a descriptor yourself, for example in a browser or through a reverse proxy.
-- The location of a device descriptor must contain an IP address.
-- The control and event URLs of a device must have the same IP address as its descriptor.
+- The location of a device descriptor must contain an IP address, without a zone ID.
+  A device that announces a host name is no longer added to the registry.
+- The URLs of the service descriptors and the control and event URLs of a device must have the same IP address as its descriptor.
 
 ### Devices and descriptors
 

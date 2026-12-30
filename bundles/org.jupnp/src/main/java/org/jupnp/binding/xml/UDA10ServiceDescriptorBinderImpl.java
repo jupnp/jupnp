@@ -19,9 +19,11 @@ import static org.jupnp.model.XMLUtil.appendNewElement;
 import static org.jupnp.model.XMLUtil.appendNewElementIfNotNull;
 
 import java.io.StringReader;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -64,6 +66,8 @@ import org.xml.sax.SAXParseException;
  * @author Jochen Hiller - use SpecificationViolationReporter, make logger final
  */
 public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder, ErrorHandler {
+
+    private static final Pattern LONG_PATTERN = Pattern.compile("[+-]?[0-9]{1,19}");
 
     private final Logger logger = LoggerFactory.getLogger(ServiceDescriptorBinder.class);
 
@@ -317,26 +321,30 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
                     }
 
                     if (ELEMENT.minimum.equals(allowedValueRangeChild)) {
-                        try {
-                            range.minimum = Long.valueOf(XMLUtil.getTextContent(allowedValueRangeChild));
-                        } catch (Exception e) {
-                        }
+                        range.minimum = toLong(XMLUtil.getTextContent(allowedValueRangeChild), range.minimum);
                     } else if (ELEMENT.maximum.equals(allowedValueRangeChild)) {
-                        try {
-                            range.maximum = Long.valueOf(XMLUtil.getTextContent(allowedValueRangeChild));
-                        } catch (Exception e) {
-                        }
+                        range.maximum = toLong(XMLUtil.getTextContent(allowedValueRangeChild), range.maximum);
                     } else if (ELEMENT.step.equals(allowedValueRangeChild)) {
-                        try {
-                            range.step = Long.valueOf(XMLUtil.getTextContent(allowedValueRangeChild));
-                        } catch (Exception e) {
-                        }
+                        range.step = toLong(XMLUtil.getTextContent(allowedValueRangeChild), range.step);
                     }
                 }
 
                 stateVariable.allowedValueRange = range;
             }
         }
+    }
+
+    /**
+     * Reads a limit of an allowed value range. Any number of them can be invalid, so this must not throw an exception.
+     *
+     * @return The value, or the given default if the text is not a number of this size.
+     */
+    static Long toLong(String text, Long defaultValue) {
+        if (text == null || !LONG_PATTERN.matcher(text).matches()) {
+            return defaultValue;
+        }
+        BigInteger value = new BigInteger(text);
+        return value.bitLength() < Long.SIZE ? Long.valueOf(value.longValue()) : defaultValue;
     }
 
     @Override

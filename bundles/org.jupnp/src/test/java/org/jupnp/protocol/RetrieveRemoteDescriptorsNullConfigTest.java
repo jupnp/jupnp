@@ -88,7 +88,7 @@ class RetrieveRemoteDescriptorsNullConfigTest {
 
         // Create a RemoteDevice with a valid identity
         RemoteDeviceIdentity identity = new RemoteDeviceIdentity(UDN.uniqueSystemIdentifier("test-device"), 1800,
-                URI.create("http://localhost:8080/device.xml").toURL(), null, null);
+                URI.create("http://127.0.0.1:8080/device.xml").toURL(), null, null);
 
         RemoteDevice device = new RemoteDevice(identity);
 

@@ -17,11 +17,15 @@ package org.jupnp.transport.jetty12;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.lang.management.BufferPoolMXBean;
+import java.lang.management.ManagementFactory;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -36,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.model.message.StreamRequestMessage;
+import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.header.SoapActionHeader;
 import org.jupnp.model.message.header.UpnpHeader;
@@ -86,6 +91,85 @@ class Jetty12StreamClientImplTest {
                 new StreamClientConfigurationImpl(executor, timeoutSeconds));
         try {
             return client.httpClient.getIdleTimeout();
+        } finally {
+            client.stop();
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * The memory for a response depends on its size and not on the number of fragments the peer sends it in.
+     */
+    @Test
+    void fragmentedResponseDoesNotRetainNetworkBuffers() throws Exception {
+        int length = 1000;
+        ExecutorService executor = Executors.newCachedThreadPool();
+        Jetty12StreamClientImpl client = new Jetty12StreamClientImpl(new StreamClientConfigurationImpl(executor, 60));
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            serverSocket.setSoTimeout(30_000);
+            Future<Long> growth = executor.submit(() -> {
+                try (Socket socket = serverSocket.accept()) {
+                    socket.setTcpNoDelay(true);
+                    assertTrue(socket.getInputStream().read(new byte[4096]) > 0);
+                    OutputStream out = socket.getOutputStream();
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: " + length + "\r\n\r\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+                    long before = getDirectMemoryUsed();
+                    for (int i = 1; i < length; i++) {
+                        out.write('a');
+                        // The client should read each byte on its own, the test can't fail if it doesn't
+                        Thread.sleep(1);
+                    }
+                    long after = getDirectMemoryUsed();
+                    out.write('a');
+                    return after - before;
+                }
+            });
+
+            StreamResponseMessage response = client.sendRequest(new StreamRequestMessage(UpnpRequest.Method.GET,
+                    URI.create("http://127.0.0.1:" + serverSocket.getLocalPort() + "/device.xml")));
+
+            assertEquals("a".repeat(length), response.getBodyString());
+            // One network buffer for each fragment would be 16 MiB
+            assertTrue(growth.get(30, TimeUnit.SECONDS) < 1024 * 1024);
+        } finally {
+            client.stop();
+            executor.shutdownNow();
+        }
+    }
+
+    private static long getDirectMemoryUsed() {
+        return ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class).stream()
+                .filter(pool -> "direct".equals(pool.getName())).mapToLong(BufferPoolMXBean::getMemoryUsed).sum();
+    }
+
+    /**
+     * A response may be 2 MiB, larger ones are refused while they are received.
+     */
+    @Test
+    void sizeOfResponseIsLimited() throws Exception {
+        assertEquals(2 * 1024 * 1024, receiveBody(2 * 1024 * 1024).getBodyBytes().length);
+        assertNull(receiveBody(2 * 1024 * 1024 + 1));
+    }
+
+    private static StreamResponseMessage receiveBody(int length) throws Exception {
+        ExecutorService executor = Executors.newCachedThreadPool();
+        Jetty12StreamClientImpl client = new Jetty12StreamClientImpl(new StreamClientConfigurationImpl(executor, 30));
+        try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            serverSocket.setSoTimeout(30_000);
+            executor.submit(() -> {
+                try (Socket socket = serverSocket.accept()) {
+                    assertTrue(socket.getInputStream().read(new byte[4096]) > 0);
+                    OutputStream out = socket.getOutputStream();
+                    // Without Content-Length, so only the received bytes tell the size
+                    out.write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\n\r\n"
+                            .getBytes(StandardCharsets.US_ASCII));
+                    out.write(new byte[length]);
+                }
+                return null;
+            });
+            return client.sendRequest(new StreamRequestMessage(UpnpRequest.Method.GET,
+                    URI.create("http://127.0.0.1:" + serverSocket.getLocalPort() + "/icon.png")));
         } finally {
             client.stop();
             executor.shutdownNow();

@@ -58,7 +58,7 @@ class RetrieveRemoteDescriptorsActiveRetrievalTest {
                 return u1 == u2;
             }
         };
-        URL descriptorURL = new URL(null, "http://device.invalid:8080/device.xml", countingHandler);
+        URL descriptorURL = new URL(null, "http://192.0.2.1:8080/device.xml", countingHandler);
         RemoteDevice device = new RemoteDevice(
                 new RemoteDeviceIdentity(new UDN("active-retrieval"), 1800, descriptorURL, null, null));
 
