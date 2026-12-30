@@ -399,6 +399,13 @@ These limits can't be configured, except for the maximum age of an advertisement
 The value of `getRemoteDeviceMaxAgeSeconds()` in the `UpnpServiceConfiguration` replaces the age sent by the device and can be longer than 1 day, see [Maximum age of remote devices](advanced.md#maximum-age-of-remote-devices).
 The limits for the number and total size of all devices can be changed in the `UpnpServiceConfiguration`, see [Implementing UpnpServiceConfiguration](#implementing-upnpserviceconfiguration).
 
+### XML documents
+
+jUPnP rejects XML documents with a document type declaration (`<!DOCTYPE ...>`), independent of the XML parser of the platform.
+This applies to descriptors, action and event messages, `LastChange` values, DIDL-Lite content, and all other documents parsed with the `parse(...)` methods of `SAXParser` and `DOMParser`.
+
+If you override `SAXParser.create()` or `DOMParser.createFactory(...)` to use your own XML parser, configure it to reject these documents too.
+
 ### Connection manager and port mapping
 
 - `AbstractPeeringConnectionManagerService` accepts 32 active connections, and then fails with the error `704`.

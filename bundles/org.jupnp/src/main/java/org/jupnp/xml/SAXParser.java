@@ -92,7 +92,7 @@ public class SAXParser {
 
     protected XMLReader create() {
         try {
-            final XMLReader xmlReader;
+            XMLReader xmlReader;
             if (getSchemaSources() != null) {
                 // Jump through all the hoops and create a validating reader
                 final SAXParserFactory factory = SAXParserFactory.newInstance();
@@ -103,6 +103,7 @@ public class SAXParser {
                 xmlReader = XMLReaderFactory.createXMLReader();
             }
             XmlParserSecurity.configure(xmlReader);
+            xmlReader = XmlParserSecurity.rejectDoctype(xmlReader);
             xmlReader.setErrorHandler(getErrorHandler());
             return xmlReader;
         } catch (Exception e) {

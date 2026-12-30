@@ -48,7 +48,8 @@ public final class XmlParserSecurity {
     }
 
     /**
-     * Creates a namespace-aware factory. Callers must also install the rejecting resolver on builders used to parse.
+     * Creates a namespace-aware factory whose builders refuse documents with a document type declaration. Callers must
+     * also install the rejecting resolver on builders used to parse.
      */
     public static DocumentBuilderFactory newDocumentBuilderFactory() {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -58,14 +59,23 @@ public final class XmlParserSecurity {
         setFeature(factory, LOAD_EXTERNAL_DTD, false);
         setFeature(factory, EXTERNAL_GENERAL_ENTITIES, false);
         setFeature(factory, EXTERNAL_PARAMETER_ENTITIES, false);
-        return factory;
+        return isDoctypeDisallowed(factory) ? factory : new DoctypeRejectingDocumentBuilderFactory(factory);
+    }
+
+    private static boolean isDoctypeDisallowed(DocumentBuilderFactory factory) {
+        try {
+            return factory.getFeature(DISALLOW_DOCTYPE);
+        } catch (ParserConfigurationException e) {
+            return false;
+        }
     }
 
     private static void setFeature(DocumentBuilderFactory factory, String feature, boolean enabled) {
         try {
             factory.setFeature(feature, enabled);
         } catch (ParserConfigurationException ignored) {
-            // Some providers, such as Android's, do not expose the parser feature. The resolver still rejects access.
+            // Some providers, such as Android's, do not expose the parser feature. The resolver still rejects access,
+            // and the builders refuse the declaration without the feature.
         }
     }
 
@@ -82,6 +92,23 @@ public final class XmlParserSecurity {
             reader.setFeature(feature, enabled);
         } catch (SAXNotRecognizedException | SAXNotSupportedException ignored) {
             // The resolver still rejects access on providers without the parser feature.
+        }
+    }
+
+    /**
+     * Returns a reader that refuses documents with a document type declaration, which is the given one when it was
+     * configured to do so.
+     */
+    static XMLReader rejectDoctype(XMLReader reader) {
+        return isDoctypeDisallowed(reader) ? reader : new DoctypeRejectingFilter(reader);
+    }
+
+    private static boolean isDoctypeDisallowed(XMLReader reader) {
+        try {
+            // Android's reader ignores features it does not support when they are set, so this has to be checked
+            return reader.getFeature(DISALLOW_DOCTYPE);
+        } catch (SAXNotRecognizedException | SAXNotSupportedException e) {
+            return false;
         }
     }
 
