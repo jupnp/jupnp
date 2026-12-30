@@ -23,6 +23,7 @@ import java.util.List;
 import org.jupnp.internal.compat.java.beans.PropertyChangeSupport;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.LocalService;
+import org.jupnp.model.types.UDN;
 import org.jupnp.osgi.util.OSGiContext;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Filter;
@@ -50,8 +51,11 @@ public class DataAdapter implements UPnPEventListener {
     public DataAdapter(LocalService<LocalDevice> service) {
         propertyChangeSupport = new PropertyChangeSupport(this);
         LocalDevice device = service.getDevice();
-        String string = String.format("(&(%s=%s)(%s=%s))", UPnPDevice.UDN,
-                device.getIdentity().getUdn().getIdentifierString(), UPnPService.ID, service.getServiceId());
+        UDN udn = device.getIdentity().getUdn();
+        // The bundle that exports the device reports events with its own UPnP.device.UDN property, which may be
+        // written with or without the "uuid:" prefix
+        String string = String.format("(&(|(%s=%s)(%s=%s))(%s=%s))", UPnPDevice.UDN, udn.getIdentifierString(),
+                UPnPDevice.UDN, udn, UPnPService.ID, service.getServiceId());
         logger.trace("filter: {}", string);
 
         try {

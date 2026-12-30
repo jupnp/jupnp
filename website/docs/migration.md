@@ -386,6 +386,11 @@ These changes are in `org.jupnp.osgi`:
 - Values of the types `bin.base64` and `bin.hex` are the decoded `byte[]`.
 - Arguments and state variables without a value are missing in the `Dictionary`, check for `null` when you read them.
 - A subscription that was lost is established again when the device announces itself.
+- The property `UPnP.device.UDN` of an exported device can be written with or without the prefix `uuid:`, the prefix is no longer added twice.
+  If your bundle uses the prefix, control points see the device with a new UDN, for example `uuid:X` instead of `uuid:uuid:X`.
+- `UPnPIcon#getInputStream()` loads the icon of a remote device completely before it returns.
+  It uses the HTTP client of jUPnP, and throws an `IOException` if the request takes longer than its timeout (`timeoutSeconds`, 10 seconds by default) or if the icon is larger than 2 MiB.
+  The URL of the icon must have the same IP address as the device descriptor, redirects are not followed, and a response with a `text` content type is refused.
 
 ## Limits and network checks
 

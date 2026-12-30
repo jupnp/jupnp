@@ -16,6 +16,7 @@
 package org.jupnp.model.message;
 
 import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 
@@ -57,12 +58,15 @@ public abstract class UpnpMessage<O extends UpnpOperation> {
     private UpnpHeaders headers = new UpnpHeaders();
     private Object body;
     private BodyType bodyType = BodyType.STRING;
+    // The received bytes of a body that is not declared as text, they can't be restored from the string
+    private byte[] bodyCharacterData;
 
     protected UpnpMessage(UpnpMessage<O> source) {
         this.operation = source.getOperation();
         this.headers = source.getHeaders();
         this.body = source.getBody();
         this.bodyType = source.getBodyType();
+        this.bodyCharacterData = ((UpnpMessage<?>) source).bodyCharacterData;
         this.udaMajorVersion = source.getUdaMajorVersion();
         this.udaMinorVersion = source.getUdaMinorVersion();
     }
@@ -106,17 +110,27 @@ public abstract class UpnpMessage<O extends UpnpOperation> {
     }
 
     public void setBody(String string) {
-        this.bodyType = BodyType.STRING;
-        this.body = string;
+        setBody(BodyType.STRING, string);
     }
 
     public void setBody(BodyType bodyType, Object body) {
         this.bodyType = bodyType;
         this.body = body;
+        this.bodyCharacterData = null;
     }
 
+    /**
+     * Sets a string body, decoded with the charset of the content type. Set the headers before.
+     *
+     * @param characterData The received bytes. If the content type is missing or not a text, for example an image,
+     *            {@link #getBodyBytes()} returns them unchanged.
+     */
     public void setBodyCharacters(byte[] characterData) {
         setBody(UpnpMessage.BodyType.STRING, new String(characterData, getContentTypeCharset()));
+        ContentTypeHeader contentTypeHeader = getContentTypeHeader();
+        if (contentTypeHeader == null || !contentTypeHeader.isText()) {
+            bodyCharacterData = characterData;
+        }
     }
 
     public boolean hasBody() {
@@ -156,6 +170,9 @@ public abstract class UpnpMessage<O extends UpnpOperation> {
                 return null;
             }
             if (getBodyType().equals(BodyType.STRING)) {
+                if (bodyCharacterData != null) {
+                    return bodyCharacterData;
+                }
                 return getBodyString().getBytes(getContentTypeCharset());
             } else {
                 return (byte[]) getBody();
@@ -212,7 +229,7 @@ public abstract class UpnpMessage<O extends UpnpOperation> {
 
         try {
             return Charset.forName(charsetValue);
-        } catch (UnsupportedCharsetException e) {
+        } catch (IllegalCharsetNameException | UnsupportedCharsetException e) {
             // The charset is chosen by the sender of the message, don't log a stack trace for it
             LOGGER.warn("UpnpMessage has unsupported charset '{}' using UTF-8 instead",
                     ModelUtil.toDiagnosticString(charsetValue));

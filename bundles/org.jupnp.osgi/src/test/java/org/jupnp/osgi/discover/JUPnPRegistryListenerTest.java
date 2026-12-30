@@ -42,9 +42,12 @@ import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.model.message.header.SubscriptionIdHeader;
 import org.jupnp.model.message.header.TimeoutHeader;
 import org.jupnp.model.message.header.UpnpHeader;
+import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.state.StateVariableValue;
 import org.jupnp.model.types.UnsignedIntegerFourBytes;
+import org.jupnp.osgi.present.DataAdapter;
+import org.jupnp.osgi.util.OSGiContext;
 import org.jupnp.protocol.sync.SendingUnsubscribe;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Filter;
@@ -317,6 +320,29 @@ class JUPnPRegistryListenerTest {
         executorRejectsUnsubscribe = true;
         removeEventListener();
         assertNull(upnpService.getRegistry().getRemoteSubscription(FIRST_SUBSCRIPTION));
+        assertEquals(0, countUnsubscribeRequests());
+    }
+
+    @Test
+    void doesNotSubscribeForListenerOfExportedDevice() throws Exception {
+        LocalDevice exportedDevice = SampleData.createLocalDevice();
+        BundleContext exportingBundle = createProxy(BundleContext.class, (proxy, method,
+                args) -> method.getName().equals("createFilter") ? FrameworkUtil.createFilter((String) args[0]) : null);
+        OSGiContext osgiContext = new OSGiContext(exportingBundle, upnpService);
+        try {
+            DataAdapter exportListener = new DataAdapter(exportedDevice.getServices()[0]);
+            // Its filter matches the remote device
+            new JUPnPRegistryListener(createBundleContext(exportListener), upnpService);
+        } finally {
+            osgiContext.deactivate();
+        }
+
+        // Only the listener of the set up subscribes, also when the device announces itself
+        upnpService.getRegistry().addDevice(device);
+        upnpService.getRegistry().update(device.getIdentity());
+        assertEquals(1, subscribeRequests.size());
+
+        removeEventListener();
         assertEquals(0, countUnsubscribeRequests());
     }
 

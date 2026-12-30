@@ -218,7 +218,8 @@ class UPnPDeviceTracker extends ServiceTracker {
 
     private LocalDevice createDevice(UPnPDevice in) throws ValidationException, IOException, URISyntaxException {
         Dictionary<?, ?> descriptions = in.getDescriptions(null);
-        DeviceIdentity identity = new DeviceIdentity(new UDN(getSafeString(descriptions.get(UPnPDevice.UDN))));
+        // The property is a UDN as UPnP writes it, "uuid:..."; the identifier of the device is what follows the prefix
+        DeviceIdentity identity = new DeviceIdentity(UDN.valueOf(getSafeString(descriptions.get(UPnPDevice.UDN))));
 
         DeviceType type = DeviceType.valueOf(getSafeString(descriptions.get(UPnPDevice.TYPE)));
 

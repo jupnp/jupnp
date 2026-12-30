@@ -17,8 +17,14 @@ package org.jupnp.model;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.nio.charset.StandardCharsets;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.jupnp.model.message.StreamResponseMessage;
+import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpResponse;
 
 class UpnpMessageTest {
@@ -51,5 +57,25 @@ class UpnpMessageTest {
 
         assertEquals("<foo/>", message.getBodyString());
         assertTrue(message.isBodyNonEmptyString());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = { "image/png", "application/octet-stream", "image/png; charset=?", "image/png; charset=\"\"",
+            "image/png; charset=x-unknown" })
+    void bytesOfBodyThatIsNoTextAreNotChanged(String contentType) {
+        // Neither valid UTF-8 nor without byte order mark
+        byte[] image = { (byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0x89, 'P', 'N', 'G', (byte) 0xFF, 0 };
+        StreamResponseMessage message = new StreamResponseMessage(new UpnpResponse(UpnpResponse.Status.OK));
+        if (contentType != null) {
+            message.getHeaders().add("Content-Type", contentType);
+        }
+
+        message.setBodyCharacters(image);
+        assertEquals(UpnpMessage.BodyType.STRING, message.getBodyType());
+        assertArrayEquals(image, message.getBodyBytes());
+
+        message.setBody("other");
+        assertArrayEquals("other".getBytes(StandardCharsets.UTF_8), message.getBodyBytes());
     }
 }

@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import org.jupnp.UpnpService;
 import org.jupnp.osgi.impl.UPnPDeviceImpl;
 import org.jupnp.osgi.impl.UPnPServiceImpl;
+import org.jupnp.osgi.present.DataAdapter;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Filter;
 import org.osgi.framework.ServiceReference;
@@ -92,7 +93,9 @@ class UPnPEventListenerTracker extends ServiceTracker {
         }
 
         Filter filter = (Filter) reference.getProperty(UPnPEventListener.UPNP_FILTER);
-        if (filter != null) {
+        // The listener of an exported device is only for the events of the bundle that exports it, even if its filter
+        // also matches the UDN of a remote device
+        if (filter != null && !(listener instanceof DataAdapter)) {
             List<UPnPEventListenerSubscriptionCallback> callbacks = new ArrayList<>();
             UPnPServiceImpl[] services = (UPnPServiceImpl[]) device.getServices();
             if (services != null) {
