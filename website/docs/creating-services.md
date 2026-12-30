@@ -211,6 +211,24 @@ jUPnP will detect that you mapped a getter name in the output argument and that 
 It now expects that it will find the getter method on the returned JavaBean.
 If there are several output arguments, all of them have to be mapped to getter methods on the returned JavaBean.
 
+### Reporting errors of an action
+
+Throw an `ActionException` to tell the control point why an action failed.
+You choose the error code, for example one that is defined by the specification of your service, and the description:
+
+```java
+@UpnpAction
+public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTargetValue) throws ActionException {
+    if (isLocked()) {
+        throw new ActionException(ErrorCode.ACTION_NOT_AUTHORIZED, "The switch is locked");
+    }
+    target = newTargetValue;
+}
+```
+
+If your method throws any other exception, the control point receives the error code `501` with the message of this exception, or its class name if it has no message of its own.
+The messages of its causes are not sent, unless the exception includes them in its own message.
+
 An important piece is missing from the [SwitchPower:1](binary-light.md#the-switchpower-service-implementation) implementation: It doesn't fire any events when the status of the power switch changes.
 This is in fact required by the specification that defines the *SwitchPower:1* service.
 The following section explains how you can propagate state changes from within your UPnP service to local and remote subscribers.

@@ -162,7 +162,7 @@ public abstract class AbstractContentDirectoryService {
         } catch (ContentDirectoryException e) {
             throw e;
         } catch (Exception e) {
-            throw new ContentDirectoryException(ErrorCode.ACTION_FAILED, e.toString());
+            throw new ContentDirectoryException(ErrorCode.ACTION_FAILED, getFailureDescription(e));
         }
     }
 
@@ -205,7 +205,7 @@ public abstract class AbstractContentDirectoryService {
         } catch (ContentDirectoryException e) {
             throw e;
         } catch (Exception e) {
-            throw new ContentDirectoryException(ErrorCode.ACTION_FAILED, e.toString());
+            throw new ContentDirectoryException(ErrorCode.ACTION_FAILED, getFailureDescription(e));
         }
     }
 
@@ -221,7 +221,16 @@ public abstract class AbstractContentDirectoryService {
         try {
             return new BrowseResult(new DIDLParser().generate(new DIDLContent()), 0, 0);
         } catch (Exception e) {
-            throw new ContentDirectoryException(ErrorCode.ACTION_FAILED, e.toString());
+            throw new ContentDirectoryException(ErrorCode.ACTION_FAILED, getFailureDescription(e));
         }
+    }
+
+    /**
+     * The description that is sent to the control point. An exception created with nothing but a cause has the text of
+     * its cause as message, which is an internal detail of the implementation.
+     */
+    private static String getFailureDescription(Exception e) {
+        Throwable cause = e.getCause();
+        return cause != null && cause.toString().equals(e.getMessage()) ? e.getClass().getName() : e.toString();
     }
 }

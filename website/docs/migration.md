@@ -339,6 +339,13 @@ If your service accepts more values than it declares, disable the check with `en
 If your service specification defines another error code, set it with `allowedValueErrorCode`.
 See [Validation of incoming action arguments](creating-services.md#validation-of-incoming-action-arguments) for examples.
 
+### Errors of action methods
+
+If an action method throws an exception other than `ActionException`, the control point receives the message of this exception as error description, or its class name if it has no message of its own, like `new RuntimeException(cause)`.
+In previous versions it received the message of the innermost cause, which could reveal internal details of your application.
+The cause of the `ActionException` returned by `ActionInvocation#getFailure()` is now the exception your method has thrown, not its innermost cause.
+Throw an `ActionException` to choose the error code and the description yourself, see [Reporting errors of an action](creating-services.md#reporting-errors-of-an-action).
+
 ### Discovery and registry listeners
 
 - If some service descriptors of a device can't be retrieved or parsed, the device is now added to the `Registry` with its remaining services.

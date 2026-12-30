@@ -17,6 +17,8 @@ package org.jupnp.control;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
+
 import org.jupnp.binding.annotations.AnnotationLocalServiceBinder;
 import org.jupnp.binding.annotations.UpnpAction;
 import org.jupnp.binding.annotations.UpnpInputArgument;
@@ -24,6 +26,7 @@ import org.jupnp.binding.annotations.UpnpOutputArgument;
 import org.jupnp.binding.annotations.UpnpServiceId;
 import org.jupnp.binding.annotations.UpnpServiceType;
 import org.jupnp.binding.annotations.UpnpStateVariable;
+import org.jupnp.binding.annotations.UpnpStateVariables;
 import org.jupnp.data.SampleData;
 import org.jupnp.model.meta.DeviceDetails;
 import org.jupnp.model.meta.LocalDevice;
@@ -83,6 +86,34 @@ public class ActionSampleData {
         @Override
         public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTargetValue) {
             throw new RuntimeException("Something is wrong");
+        }
+    }
+
+    public static class LocalTestServiceThrowsExceptionWithCause extends LocalTestService {
+        @Override
+        public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTargetValue) {
+            throw new IllegalStateException("Something is wrong", new IOException("Internal detail"));
+        }
+    }
+
+    public static class LocalTestServiceThrowsCauseOnly extends LocalTestService {
+        @Override
+        public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTargetValue) {
+            throw new IllegalStateException(new IOException("Internal detail"));
+        }
+    }
+
+    public static class LocalTestServiceThrowsError extends LocalTestService {
+        @Override
+        public void setTarget(@UpnpInputArgument(name = "NewTargetValue") boolean newTargetValue) {
+            throw new AssertionError("Something is wrong", new IOException("Internal detail"));
+        }
+    }
+
+    @UpnpStateVariables(@UpnpStateVariable(name = "Broken", sendEvents = false))
+    public static class LocalTestServiceGetterThrowsCauseOnly extends LocalTestService {
+        public String getBroken() {
+            throw new IllegalStateException(new IOException("Internal detail"));
         }
     }
 

@@ -68,7 +68,7 @@ public class QueryStateVariableExecutor extends AbstractActionExecutor {
             setOutputArgumentValue(actionInvocation, actionInvocation.getAction().getOutputArgument("return"),
                     accessor.read(stateVariable, serviceImpl).toString());
         } catch (Exception e) {
-            throw new ActionException(ErrorCode.ACTION_FAILED, e.getMessage());
+            throw new ActionException(ErrorCode.ACTION_FAILED, getFailureMessage(e));
         }
     }
 }

@@ -433,6 +433,52 @@ class ActionInvokeIncomingTest {
     }
 
     @Test
+    void methodExceptionCauseIsNotReported() throws Exception {
+        // The message of the thrown exception is the error description, the messages of its causes are not
+        assertEquals(ErrorCode.ACTION_FAILED.getDescription() + ". Something is wrong.",
+                executeSetTarget(ActionSampleData.LocalTestServiceThrowsExceptionWithCause.class).getMessage());
+        assertEquals(ErrorCode.ACTION_FAILED.getDescription() + ". java.lang.IllegalStateException.",
+                executeSetTarget(ActionSampleData.LocalTestServiceThrowsCauseOnly.class).getMessage());
+    }
+
+    @Test
+    void causeOfFailureIsThrownException() throws Exception {
+        assertInstanceOf(IllegalStateException.class,
+                executeSetTarget(ActionSampleData.LocalTestServiceThrowsExceptionWithCause.class).getCause());
+
+        ActionException ex = executeSetTarget(ActionSampleData.LocalTestServiceThrowsError.class);
+        assertInstanceOf(AssertionError.class, ex.getCause());
+        assertEquals(ErrorCode.ACTION_FAILED.getDescription() + ". Something is wrong.", ex.getMessage());
+    }
+
+    @Test
+    void getterExceptionCauseIsNotReportedByQueryStateVariable() throws Exception {
+        LocalService service = ActionSampleData
+                .createTestDevice(ActionSampleData.LocalTestServiceGetterThrowsCauseOnly.class).getServices()[0];
+        ActionInvocation invocation = new ActionInvocation(service.getQueryStateVariableAction());
+        invocation.setInput("varName", "Broken");
+
+        service.getExecutor(invocation.getAction()).execute(invocation);
+
+        assertNotNull(invocation.getFailure());
+        assertEquals(ErrorCode.ACTION_FAILED.getDescription() + ". java.lang.IllegalStateException.",
+                invocation.getFailure().getMessage());
+    }
+
+    protected ActionException executeSetTarget(Class<?> serviceClass) throws Exception {
+        LocalService service = ActionSampleData.createTestDevice(serviceClass).getServices()[0];
+        ActionInvocation invocation = new ActionInvocation(service.getAction("SetTarget"));
+        invocation.setInput("NewTargetValue", true);
+
+        service.getExecutor(invocation.getAction()).execute(invocation);
+
+        ActionException ex = invocation.getFailure();
+        assertNotNull(ex);
+        assertEquals(ErrorCode.ACTION_FAILED.getCode(), ex.getErrorCode());
+        return ex;
+    }
+
+    @Test
     void incomingRemoteCallNoContentType() throws Exception {
 
         // Register local device and its service

@@ -15,6 +15,8 @@
  */
 package org.jupnp.model.action;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -26,7 +28,6 @@ import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.state.StateVariableAccessor;
 import org.jupnp.model.types.ErrorCode;
 import org.jupnp.model.types.InvalidValueException;
-import org.jupnp.util.Exceptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -87,11 +88,40 @@ public abstract class AbstractActionExecutor implements ActionExecutor {
             logger.trace("InterruptedException thrown by service, wrapping in invocation and returning", e);
             actionInvocation.setFailure(new ActionCancelledException(e));
         } catch (Exception e) {
-            Throwable rootCause = Exceptions.unwrap(e);
-            logger.trace("Execution has thrown, wrapping root cause in ActionException and returning", e);
-            actionInvocation.setFailure(new ActionException(ErrorCode.ACTION_FAILED,
-                    rootCause.getMessage() != null ? rootCause.getMessage() : rootCause.toString(), rootCause));
+            Throwable thrown = getThrown(e);
+            logger.trace("Execution has thrown, wrapping in ActionException and returning", e);
+            actionInvocation
+                    .setFailure(new ActionException(ErrorCode.ACTION_FAILED, getFailureMessage(thrown), thrown));
         }
+    }
+
+    /**
+     * @return What the service implementation has thrown. Reflection wraps it, for example if a method has thrown an
+     *         <code>Error</code> or if the service calls its state machine, which is a dynamic proxy.
+     */
+    private static Throwable getThrown(Throwable e) {
+        Throwable thrown = e;
+        while ((thrown instanceof InvocationTargetException || thrown instanceof UndeclaredThrowableException)
+                && thrown.getCause() != null) {
+            thrown = thrown.getCause();
+        }
+        return thrown;
+    }
+
+    /**
+     * The description of a failure that is sent to the control point: the message of the thrown exception, but not a
+     * message that <code>Throwable(Throwable cause)</code> has copied from the cause. The causes are internals of the
+     * service implementation. An exception that adds the message of another one to its own is not recognized.
+     */
+    static String getFailureMessage(Throwable e) {
+        Throwable thrown = getThrown(e);
+        String message = thrown.getMessage();
+        Throwable cause = thrown.getCause();
+        // An exception created with nothing but a cause, new RuntimeException(cause), has cause.toString() as message
+        if (message == null || (cause != null && message.equals(cause.toString()))) {
+            return thrown.getClass().getName();
+        }
+        return message;
     }
 
     protected abstract void execute(ActionInvocation<LocalService> actionInvocation, Object serviceImpl)
