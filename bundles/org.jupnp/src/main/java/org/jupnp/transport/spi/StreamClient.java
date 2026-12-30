@@ -62,6 +62,11 @@ public interface StreamClient<C extends StreamClientConfiguration> {
      * the given message did not already contain such a header. You can set this default value in your
      * {@link StreamClientConfiguration}.
      * </p>
+     * <p>
+     * This method can be called by several threads at the same time, and also after {@link #stop()}: the router
+     * doesn't wait for requests when it is disabled. It must return <code>null</code> then, without waiting for the
+     * timeout.
+     * </p>
      *
      * @param message The message to send.
      * @return The response or <code>null</code> if no response has been received or an error occurred.
@@ -71,6 +76,10 @@ public interface StreamClient<C extends StreamClientConfiguration> {
 
     /**
      * Stops the service, closes any connection pools etc.
+     * <p>
+     * Other threads can still be waiting in {@link #sendRequest(StreamRequestMessage)}. This method must abort their
+     * requests, so that they return <code>null</code> without waiting for the timeout.
+     * </p>
      */
     void stop();
 

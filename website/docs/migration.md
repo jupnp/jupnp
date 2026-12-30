@@ -319,6 +319,11 @@ If you implement the interface without extending `DefaultUpnpServiceConfiguratio
 | `TransportConfigurationProvider` | No longer has a public constructor, use `getDefaultTransportConfiguration()`                                                                            |
 | `OSGiUpnpServiceConfiguration`   | The fields and methods for the `HttpService` were removed, and `activate(BundleContext, Map)` was changed to `activate(Map)`                              |
 | `Channel`                        | The constant `B` was added, check `switch` statements that handle all channels                                                                          |
+| `StreamClient`                   | `stop()` must abort the requests in progress, and `sendRequest()` must return `null` after `stop()`, see below                                          |
+| `RouterImpl`                     | `disable()` and `shutdown()` abort the requests in progress, and no longer fail with a timeout because of them                                          |
+
+If you implement `StreamClient`, a thread can still wait in `sendRequest()` while another one calls `stop()`, or call `sendRequest()` afterwards.
+In both cases it must return `null` without waiting for the timeout.
 
 An existing override of `waitBeforeExecution()` in a subclass of `ReceivingSearch` still compiles and is still called, so its wait is added to the scheduled delay.
 
@@ -351,6 +356,8 @@ See [Validation of incoming action arguments](creating-services.md#validation-of
 - An event is sent to the callback URLs of a subscriber until one of them accepts it.
   jUPnP no longer sends the same event to the other URLs.
 - The subscription ends when a subscriber responds with the HTTP status `412` (Precondition Failed).
+- When jUPnP is shut down, it cancels its subscriptions to remote devices for a limited time: 5 seconds more than the timeout of a request, and at least 15 seconds.
+  The subscriptions that are left then end with the reason `UNSUBSCRIBE_FAILED`.
 
 ### AV support
 

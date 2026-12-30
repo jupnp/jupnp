@@ -36,6 +36,7 @@ import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,6 +63,7 @@ import org.jupnp.model.Location;
 import org.jupnp.model.NetworkAddress;
 import org.jupnp.model.message.IncomingDatagramMessage;
 import org.jupnp.model.message.OutgoingDatagramMessage;
+import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.discovery.IncomingSearchRequest;
 import org.jupnp.model.message.discovery.OutgoingSearchRequest;
@@ -284,6 +286,67 @@ class RouterImplTest {
 
             assertTrue(router.disable());
         } finally {
+            configuration.shutdown();
+        }
+    }
+
+    /**
+     * How long a stream request takes is decided by the peer, it can stay unanswered until the stream client
+     * gives up. The router must not hold its lock that long: a pending request, e.g. the retrieval of a descriptor
+     * that never arrives, would make disable(), enable() and shutdown() fail to obtain the router exclusively.
+     */
+    @Test
+    void pendingStreamRequestDoesNotPreventDisable() throws Exception {
+        CountDownLatch requestPending = new CountDownLatch(1);
+        CountDownLatch peerAnswers = new CountDownLatch(1);
+        TestConfiguration configuration = new TestConfiguration(loopbackInterface(), new AtomicInteger()) {
+            @Override
+            public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
+                return proxy(StreamServer.class,
+                        (proxy, method, args) -> "getPort".equals(method.getName()) ? 8080 : null);
+            }
+
+            @Override
+            public StreamClient createStreamClient() {
+                return proxy(StreamClient.class, (proxy, method, args) -> {
+                    if ("sendRequest".equals(method.getName())) {
+                        requestPending.countDown();
+                        peerAnswers.await();
+                    }
+                    return null;
+                });
+            }
+        };
+        Thread sender = null;
+        try {
+            RouterImpl router = new RouterImpl(configuration, null) {
+                @Override
+                protected int getLockTimeoutMillis() {
+                    return 500;
+                }
+            };
+            assertTrue(router.enable());
+
+            StreamRequestMessage request = new StreamRequestMessage(UpnpRequest.Method.GET,
+                    URI.create("http://127.0.0.1:8080/desc"));
+            sender = new Thread(() -> {
+                try {
+                    router.send(request);
+                } catch (RouterException e) {
+                    // the request itself is not of interest here
+                }
+            }, "stream request sender");
+            sender.setDaemon(true);
+            sender.start();
+            assertTrue(requestPending.await(5, TimeUnit.SECONDS), "stream request must have been sent");
+
+            assertTrue(router.disable(), "a pending stream request must not prevent disabling the router");
+            assertFalse(router.isEnabled());
+        } finally {
+            peerAnswers.countDown();
+            if (sender != null) {
+                sender.join(5000);
+            }
             configuration.shutdown();
         }
     }

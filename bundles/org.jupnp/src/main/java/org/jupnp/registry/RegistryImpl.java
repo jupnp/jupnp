@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -34,6 +36,7 @@ import org.jupnp.UpnpService;
 import org.jupnp.UpnpServiceConfiguration;
 import org.jupnp.model.DiscoveryOptions;
 import org.jupnp.model.ExpirationDetails;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ServiceReference;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
@@ -55,6 +58,7 @@ import org.jupnp.model.types.DeviceType;
 import org.jupnp.model.types.ServiceType;
 import org.jupnp.model.types.UDN;
 import org.jupnp.protocol.ProtocolFactory;
+import org.jupnp.transport.Router;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,6 +68,9 @@ import org.slf4j.LoggerFactory;
  * @author Christian Bauer
  */
 public class RegistryImpl implements Registry {
+
+    // Devices on the network decide how many outgoing subscriptions there are and how long it takes to cancel them
+    private static final int MAX_UNSUBSCRIBE_THREADS = 16;
 
     private static final long PENDING_EVENT_WAIT_NANOS = TimeUnit.SECONDS.toNanos(1);
     // A stray event with an unknown subscription identifier must not use up the wait of the genuine initial event
@@ -749,10 +756,8 @@ public class RegistryImpl implements Registry {
 
         // Final cleanup run to flush out pending executions which might
         // not have been caught by the maintainer before it stopped
-        synchronized (pendingExecutions) {
-            logger.trace("Executing final pending operations on shutdown: {}", pendingExecutions.size());
-            runPendingExecutions(false);
-        }
+        logger.trace("Executing final pending operations on shutdown");
+        runPendingExecutions(false);
 
         for (RegistryListener listener : registryListeners) {
             listener.beforeShutdown(this);
@@ -762,11 +767,28 @@ public class RegistryImpl implements Registry {
             resourceItem.getItem().shutdown();
         }
 
+        unsubscribeRemoteSubscriptions();
+
+        List<RemoteGENASubscription> remoteSubscriptions = new ArrayList<>();
         remoteItemsLock.writeLock().lock();
         try {
+            for (RegistryItem<String, RemoteGENASubscription> item : remoteItems.getSubscriptionItems()) {
+                remoteSubscriptions.add(item.getItem());
+            }
             remoteItems.shutdown();
         } finally {
             remoteItemsLock.writeLock().unlock();
+        }
+
+        // Not on an executor and not while holding the lock, for the same reasons as the incoming subscriptions below
+        logger.trace("Ending the remaining outgoing subscriptions to remote devices during shutdown");
+        for (RemoteGENASubscription remoteSubscription : remoteSubscriptions) {
+            try {
+                remoteSubscription.end(CancelReason.UNSUBSCRIBE_FAILED, null);
+            } catch (RuntimeException e) {
+                logger.warn("Failed to end remote subscription during shutdown: {}",
+                        ModelUtil.toDiagnosticString(remoteSubscription.getSubscriptionId()), e);
+            }
         }
 
         List<LocalGENASubscription> localSubscriptions = new ArrayList<>();
@@ -795,6 +817,95 @@ public class RegistryImpl implements Registry {
 
         for (RegistryListener listener : registryListeners) {
             listener.afterShutdown();
+        }
+    }
+
+    /**
+     * Cancels all outgoing subscriptions during shutdown, each with its own unsubscribe request.
+     * <p>
+     * A request blocks until the device has answered or the stream client has given up waiting for it. The requests
+     * are therefore sent by several threads, for a limited time, and not while holding the lock of the remote items,
+     * which every request needs to remove its subscription. {@link #shutdown()} ends the subscriptions that are left
+     * without a request.
+     * </p>
+     */
+    private void unsubscribeRemoteSubscriptions() {
+        logger.trace("Cancelling all outgoing subscriptions to remote devices during shutdown");
+        List<RemoteGENASubscription> remoteSubscriptions = new ArrayList<>();
+        remoteItemsLock.readLock().lock();
+        try {
+            for (RegistryItem<String, RemoteGENASubscription> item : remoteItems.getSubscriptionItems()) {
+                remoteSubscriptions.add(item.getItem());
+            }
+        } finally {
+            remoteItemsLock.readLock().unlock();
+        }
+        if (remoteSubscriptions.isEmpty()) {
+            return;
+        }
+
+        long limit = TimeUnit.SECONDS.toNanos(getUnsubscribeTimeoutSeconds());
+        if (remoteItemsLock.isWriteLockedByCurrentThread()) {
+            // A listener that is called without an executor, by the thread that changes the registry, can shut us
+            // down while this thread holds the lock. No other thread could remove a subscription then.
+            long start = System.nanoTime();
+            for (RemoteGENASubscription remoteSubscription : remoteSubscriptions) {
+                if (System.nanoTime() - start < limit) {
+                    unsubscribe(remoteSubscription);
+                }
+            }
+            return;
+        }
+
+        ExecutorService senders = Executors
+                .newFixedThreadPool(Math.min(remoteSubscriptions.size(), MAX_UNSUBSCRIBE_THREADS), task -> {
+                    Thread sender = new Thread(task, "jupnp-shutdown-unsubscribe");
+                    sender.setDaemon(true);
+                    return sender;
+                });
+        for (RemoteGENASubscription remoteSubscription : remoteSubscriptions) {
+            senders.execute(() -> unsubscribe(remoteSubscription));
+        }
+        senders.shutdown();
+        boolean finished = false;
+        try {
+            finished = senders.awaitTermination(limit, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            // Stop waiting for the devices. This uses up the interruption, as it did when this thread sent the
+            // requests: the remaining steps of the shutdown still have to be done, and the router skips its own if
+            // it is interrupted.
+            logger.debug("Interrupted while cancelling outgoing subscriptions");
+        }
+        if (!finished) {
+            // An interrupted request is aborted and ends its subscription as failed
+            int notSent = senders.shutdownNow().size();
+            logger.debug("Devices didn't answer in time, {} outgoing subscriptions are not cancelled", notSent);
+            try {
+                senders.awaitTermination(1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                logger.debug("Interrupted while aborting unsubscribe requests");
+            }
+        }
+    }
+
+    /**
+     * @return The time limit for cancelling all outgoing subscriptions during shutdown, it should be longer than the
+     *         timeout of a single request. Defaults to 5 seconds more than
+     *         {@link Router#getStreamRequestTimeoutSeconds()}, and at least 15 seconds.
+     */
+    protected int getUnsubscribeTimeoutSeconds() {
+        Router router = getUpnpService().getRouter();
+        int requestTimeout = router == null ? 0 : router.getStreamRequestTimeoutSeconds();
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(15L, requestTimeout + 5L));
+    }
+
+    private void unsubscribe(RemoteGENASubscription remoteSubscription) {
+        try {
+            // This will remove the active subscription from the registry!
+            getProtocolFactory().createSendingUnsubscribe(remoteSubscription).run();
+        } catch (RuntimeException e) {
+            logger.warn("Failed to cancel remote subscription during shutdown: {}",
+                    ModelUtil.toDiagnosticString(remoteSubscription.getSubscriptionId()), e);
         }
     }
 
@@ -895,17 +1006,21 @@ public class RegistryImpl implements Registry {
     }
 
     void runPendingExecutions(boolean async) {
+        // Only take the operations off the queue while holding its monitor, never execute them there: an operation
+        // executed on this thread can need remoteItemsLock or localItemsLock, and the maintainer, which might still
+        // be in its last run during shutdown, queues operations while it holds these locks
+        List<Runnable> executions;
         synchronized (pendingExecutions) {
-            logger.trace("Executing pending operations: {}", pendingExecutions.size());
-            for (Runnable pendingExecution : pendingExecutions) {
-                if (async) {
-                    getConfiguration().getAsyncProtocolExecutor().execute(pendingExecution);
-                } else {
-                    pendingExecution.run();
-                }
-            }
-            if (!pendingExecutions.isEmpty()) {
-                pendingExecutions.clear();
+            executions = new ArrayList<>(pendingExecutions);
+            pendingExecutions.clear();
+        }
+
+        logger.trace("Executing pending operations: {}", executions.size());
+        for (Runnable execution : executions) {
+            if (async) {
+                getConfiguration().getAsyncProtocolExecutor().execute(execution);
+            } else {
+                execution.run();
             }
         }
     }

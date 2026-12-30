@@ -495,14 +495,15 @@ class RemoteItems extends RegistryItems<RemoteDevice, RemoteGENASubscription> {
 
     @Override
     void shutdown() {
-        logger.trace("Cancelling all outgoing subscriptions to remote devices during shutdown");
+        // RegistryImpl#shutdown() has sent the unsubscribe requests before it took the lock, as they block on the
+        // network. It also ends the subscriptions that are still registered here, after it has released the lock.
+        logger.trace("Removing the remaining outgoing subscriptions to remote devices during shutdown");
         List<RemoteGENASubscription> remoteSubscriptions = new ArrayList<>();
         for (RegistryItem<String, RemoteGENASubscription> item : getSubscriptionItems()) {
             remoteSubscriptions.add(item.getItem());
         }
         for (RemoteGENASubscription remoteSubscription : remoteSubscriptions) {
-            // This will remove the active subscription from the registry!
-            registry.getProtocolFactory().createSendingUnsubscribe(remoteSubscription).run();
+            removeSubscription(remoteSubscription);
         }
 
         logger.trace("Removing all remote devices from registry during shutdown");

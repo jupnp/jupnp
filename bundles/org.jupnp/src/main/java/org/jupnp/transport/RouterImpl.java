@@ -449,6 +449,12 @@ public class RouterImpl implements Router {
 
     /**
      * Sends the TCP stream request with the {@link org.jupnp.transport.spi.StreamClient}.
+     * <p>
+     * The router lock is only held to look up the <code>StreamClient</code>, not while waiting for the response.
+     * How long that takes is up to the peer, and a pending request must not prevent the router from being
+     * enabled, disabled or shut down. Disabling the router stops the <code>StreamClient</code>, which ends the
+     * requests still in progress.
+     * </p>
      *
      * @param msg The TCP (HTTP) stream message to send.
      * @return The return value of the {@link org.jupnp.transport.spi.StreamClient#sendRequest(StreamRequestMessage)}
@@ -456,25 +462,27 @@ public class RouterImpl implements Router {
      */
     @Override
     public StreamResponseMessage send(StreamRequestMessage msg) throws RouterException {
+        StreamClient client;
         lock(readLock);
         try {
-            if (enabled) {
-                if (streamClient == null) {
-                    logger.debug("No StreamClient available, not sending: {}", msg);
-                    return null;
-                }
-                logger.debug("Sending via TCP unicast stream: {}", msg);
-                try {
-                    return streamClient.sendRequest(msg);
-                } catch (InterruptedException e) {
-                    throw new RouterException("Sending stream request was interrupted", e);
-                }
-            } else {
+            if (!enabled) {
                 logger.debug("Router disabled, not sending stream request: {}", msg);
                 return null;
             }
+            if (streamClient == null) {
+                logger.debug("No StreamClient available, not sending: {}", msg);
+                return null;
+            }
+            client = streamClient;
         } finally {
             unlock(readLock);
+        }
+
+        logger.debug("Sending via TCP unicast stream: {}", msg);
+        try {
+            return client.sendRequest(msg);
+        } catch (InterruptedException e) {
+            throw new RouterException("Sending stream request was interrupted", e);
         }
     }
 
