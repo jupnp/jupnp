@@ -395,8 +395,9 @@ public interface Registry {
     LocalGENASubscription getLocalSubscription(String subscriptionId);
 
     /**
-     * Registers an incoming subscription if the registry has capacity. Registries that bound subscription
-     * capacity must check and add atomically. The default preserves compatibility for custom registries.
+     * Registers an incoming subscription if the registry has capacity and the device of its service is still
+     * registered. Registries that bound subscription capacity, or allow concurrent access, must check and add
+     * atomically. The default preserves compatibility for custom registries.
      *
      * @return Whether the subscription was registered.
      */

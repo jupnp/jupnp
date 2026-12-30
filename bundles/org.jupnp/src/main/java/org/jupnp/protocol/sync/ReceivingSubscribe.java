@@ -20,11 +20,11 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 
 import org.jupnp.UpnpService;
 import org.jupnp.internal.compat.java.beans.PropertyChangeEvent;
@@ -40,6 +40,7 @@ import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.resource.ServiceEventSubscriptionResource;
 import org.jupnp.protocol.ReceivingSync;
 import org.jupnp.transport.RouterException;
+import org.jupnp.util.URIUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,6 +72,11 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
     // Events not yet sent to a subscriber, beyond these the subscriber doesn't keep up and the subscription ends
     private static final int MAX_PENDING_EVENTS = 64;
 
+    // A lookup blocks its thread for as long as the name server of the subscriber's choosing likes, and the threads are
+    // shared with all other protocols
+    private static final int MAX_CALLBACK_NAME_LOOKUPS = 4;
+    private static final Semaphore CALLBACK_NAME_LOOKUPS = new Semaphore(MAX_CALLBACK_NAME_LOOKUPS);
+
     private final Logger logger = LoggerFactory.getLogger(ReceivingSubscribe.class);
 
     protected LocalGENASubscription subscription;
@@ -98,29 +104,6 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
         IncomingSubscribeRequestMessage requestMessage = new IncomingSubscribeRequestMessage(getInputMessage(),
                 resource.getModel());
 
-        /// UDA 2.0, section 4.1.1: ensure callback url is in private network range
-        if (requestMessage.getCallbackURLs() != null) {
-            ListIterator<URL> callbackUrls = requestMessage.getCallbackURLs().listIterator();
-            while (callbackUrls.hasNext()) {
-                URL callbackUrl = callbackUrls.next();
-                try {
-                    InetAddress callbackAddress = InetAddress.getByName(callbackUrl.getHost());
-                    if (!(callbackAddress.isLoopbackAddress() || callbackAddress.isLinkLocalAddress()
-                            || callbackAddress.isSiteLocalAddress())) {
-                        logger.trace("Callback URL not on accepted address range: {}", getInputMessage());
-                        return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
-                    }
-                    // Deliver events to the address that was checked, not to whatever the host name resolves
-                    // to when an event is sent later (DNS rebinding, or a name with several addresses)
-                    callbackUrls.set(new URL(callbackUrl.getProtocol(), callbackAddress.getHostAddress(),
-                            callbackUrl.getPort(), callbackUrl.getFile()));
-                } catch (UnknownHostException | MalformedURLException e) {
-                    logger.trace("Unknown host for callback URL: {}", getInputMessage());
-                    return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
-                }
-            }
-        }
-
         // Error conditions UDA 1.0 section 4.1.1 and 4.1.2
         if (requestMessage.getSubscriptionId() != null
                 && (requestMessage.hasNotificationHeader() || requestMessage.getCallbackURLs() != null)) {
@@ -131,6 +114,10 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
         if (requestMessage.getSubscriptionId() != null) {
             return processRenewal(resource.getModel(), requestMessage);
         } else if (requestMessage.hasNotificationHeader() && requestMessage.getCallbackURLs() != null) {
+            UpnpResponse.Status failure = checkCallbackURLs(requestMessage.getCallbackURLs());
+            if (failure != null) {
+                return new OutgoingSubscribeResponseMessage(failure);
+            }
             newSubscription = true;
             return processNewSubscription(resource.getModel(), requestMessage);
         } else {
@@ -138,6 +125,68 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
                     getInputMessage());
             return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
         }
+    }
+
+    /**
+     * Drops surplus callback URLs and replaces the hosts of the others with their addresses.
+     *
+     * @return The status of the response if a callback URL is not acceptable, otherwise <code>null</code>.
+     */
+    private UpnpResponse.Status checkCallbackURLs(List<URL> callbackURLs) {
+        if (callbackURLs.size() > MAX_CALLBACK_URLS) {
+            logger.debug("Ignoring all but the first {} of {} callback URLs in subscribe request: {}",
+                    MAX_CALLBACK_URLS, callbackURLs.size(), getInputMessage());
+            callbackURLs.subList(MAX_CALLBACK_URLS, callbackURLs.size()).clear();
+        }
+
+        /// UDA 2.0, section 4.1.1: ensure callback url is in private network range
+        ListIterator<URL> callbackUrls = callbackURLs.listIterator();
+        while (callbackUrls.hasNext()) {
+            URL callbackUrl = callbackUrls.next();
+            String host = callbackUrl.getHost();
+            // Android looks up an IPv6 address like a name if it doesn't know the zone ID
+            boolean isName = URIUtil.parseIPLiteral(host) == null || host.indexOf('%') >= 0;
+            if (isName && !CALLBACK_NAME_LOOKUPS.tryAcquire()) {
+                logger.debug("Too many host names of callback URLs are being looked up: {}", getInputMessage());
+                return UpnpResponse.Status.INTERNAL_SERVER_ERROR;
+            }
+            try {
+                InetAddress callbackAddress = getCallbackAddress(host);
+                if (!(callbackAddress.isLoopbackAddress() || callbackAddress.isLinkLocalAddress()
+                        || callbackAddress.isSiteLocalAddress())) {
+                    logger.trace("Callback URL not on accepted address range: {}", getInputMessage());
+                    return UpnpResponse.Status.PRECONDITION_FAILED;
+                }
+                // Deliver events to the address that was checked, not to whatever the host name resolves
+                // to when an event is sent later (DNS rebinding, or a name with several addresses)
+                callbackUrls.set(new URL(callbackUrl.getProtocol(), callbackAddress.getHostAddress(),
+                        callbackUrl.getPort(), callbackUrl.getFile()));
+            } catch (UnknownHostException | MalformedURLException e) {
+                logger.trace("Unknown host for callback URL: {}", getInputMessage());
+                return UpnpResponse.Status.PRECONDITION_FAILED;
+            } finally {
+                if (isName) {
+                    CALLBACK_NAME_LOOKUPS.release();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolves the host of a callback URL. Events are only sent to the returned address, if it is acceptable.
+     * <p>
+     * Called for the host of each callback URL that is used, also if it is an IP address, by the thread that processes
+     * the subscribe request. Only a few names are looked up at the same time for all requests: until this method
+     * returns, further subscribe requests with a name can be refused.
+     * </p>
+     *
+     * @param host A name or an IP address, an IPv6 address is enclosed in square brackets.
+     * @return The address, never <code>null</code>.
+     * @throws UnknownHostException If there is no address, the subscribe request is answered with the status 412.
+     */
+    protected InetAddress getCallbackAddress(String host) throws UnknownHostException {
+        return InetAddress.getByName(host);
     }
 
     protected OutgoingSubscribeResponseMessage processRenewal(LocalService service,
@@ -176,12 +225,6 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
             return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.PRECONDITION_FAILED);
         }
 
-        if (callbackURLs.size() > MAX_CALLBACK_URLS) {
-            logger.debug("Ignoring all but the first {} of {} callback URLs in subscribe request: {}",
-                    MAX_CALLBACK_URLS, callbackURLs.size(), getInputMessage());
-            callbackURLs = new ArrayList<>(callbackURLs.subList(0, MAX_CALLBACK_URLS));
-        }
-
         try {
             subscription = new EventSendingSubscription(getUpnpService(), service,
                     getSubscriptionDurationSeconds(requestMessage), callbackURLs);
@@ -192,6 +235,13 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
 
         int maxCount = getUpnpService().getConfiguration().getLocalSubscriptionMaxCount();
         if (!getUpnpService().getRegistry().addLocalSubscriptionIfCapacity(subscription, maxCount)) {
+            if (getUpnpService().getRegistry().getResource(ServiceEventSubscriptionResource.class,
+                    getInputMessage().getUri()) == null) {
+                // The same response as for a request that arrives after the device was removed
+                logger.trace("Local device was removed while the request was processed: {}", getInputMessage());
+                subscription = null;
+                return null;
+            }
             logger.debug("Unable to register local subscription within the configured maximum of {}", maxCount);
             subscription = null;
             return new OutgoingSubscribeResponseMessage(UpnpResponse.Status.INTERNAL_SERVER_ERROR);
@@ -281,6 +331,11 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
             }
         }
 
+        @Override
+        protected void initialEventChangesExceeded() {
+            endUndeliverable();
+        }
+
         private void endUndeliverable() {
             // Skipping events would leave a gap in the sequence, the subscriber has to subscribe again
             pendingEvents.clear();
@@ -322,25 +377,26 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
 
             // Keep sequence zero and its snapshot separate from state changes while the initial event is sent.
             LocalGENASubscription pending = subscription;
-            pending.registerForInitialEvent();
-
-            // The subscription has been in the registry, with its duration running, since the request was
-            // processed, and how long the delivery of the response takes is up to the subscriber. If it expired,
-            // was unsubscribed or removed with its device in the meantime, whoever removed it has ended it already
-            // and nobody else is going to remove the listener we have just registered. Checking after registering
-            // leaves no gap: a later removal finds the listener in end().
-            if (getUpnpService().getRegistry().getLocalSubscription(subscription.getSubscriptionId()) != subscription) {
-                logger.trace("Subscription was removed before its response was sent, not establishing: {}",
-                        subscription);
-                subscription.end(null);
-                return;
-            }
-
-            SendingEvent initialEvent = getUpnpService().getProtocolFactory().createSendingEvent(pending);
-            pending.establish();
-
-            logger.trace("Response to subscription sent successfully, now sending initial event asynchronously");
             try {
+                pending.registerForInitialEvent();
+
+                // The subscription has been in the registry, with its duration running, since the request was
+                // processed, and how long the delivery of the response takes is up to the subscriber. If it expired,
+                // was unsubscribed or removed with its device in the meantime, whoever removed it has ended it already
+                // and nobody else is going to remove the listener we have just registered. Checking after registering
+                // leaves no gap: a later removal finds the listener in end().
+                if (getUpnpService().getRegistry()
+                        .getLocalSubscription(subscription.getSubscriptionId()) != subscription) {
+                    logger.trace("Subscription was removed before its response was sent, not establishing: {}",
+                            subscription);
+                    subscription.end(null);
+                    return;
+                }
+
+                SendingEvent initialEvent = getUpnpService().getProtocolFactory().createSendingEvent(pending);
+                pending.establish();
+
+                logger.trace("Response to subscription sent successfully, now sending initial event asynchronously");
                 getUpnpService().getConfiguration().executeInitialEvent(() -> {
                     try {
                         initialEvent.run();
@@ -349,13 +405,18 @@ public class ReceivingSubscribe extends ReceivingSync<StreamRequestMessage, Outg
                                 () -> getUpnpService().getProtocolFactory().createSendingEvent(pending));
                     }
                 });
-            } catch (RejectedExecutionException e) {
-                logger.debug("Initial event could not be scheduled, removing subscription: {}", pending, e);
+            } catch (RuntimeException | Error e) {
+                // Only the task scheduled above sends the queued state changes. Not every transport reports an error
+                // such as an OutOfMemoryError back to this protocol, so clean up here.
+                logger.debug("Initial event could not be prepared or scheduled, removing subscription: {}", pending, e);
                 getUpnpService().getRegistry().removeLocalSubscription(pending);
                 try {
                     pending.end(null);
                 } finally {
                     pending.clearInitialEventChanges();
+                }
+                if (!(e instanceof RejectedExecutionException)) {
+                    throw e;
                 }
             }
 

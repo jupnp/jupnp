@@ -17,6 +17,7 @@ package org.jupnp.registry;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,19 +30,25 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.data.SampleData;
+import org.jupnp.mock.MockUpnpService;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.gena.RemoteGENASubscription;
 import org.jupnp.model.message.UpnpResponse;
+import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.LocalService;
 
 class SubscriptionCapacityTest {
 
     @Test
     void concurrentAdmissionsShareTheSameCapacityLimit() throws Exception {
-        RegistryImpl registry = new RegistryImpl();
-        LocalService service = SampleData.getFirstService(SampleData.createLocalDevice());
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+        Registry registry = upnpService.getRegistry();
+        LocalDevice device = SampleData.createLocalDevice();
+        registry.addDevice(device);
+        LocalService service = SampleData.getFirstService(device);
         LocalGENASubscription first = newLocalSubscription(service, "first");
         LocalGENASubscription second = newLocalSubscription(service, "second");
         CyclicBarrier start = new CyclicBarrier(2);
@@ -65,6 +72,26 @@ class SubscriptionCapacityTest {
         } finally {
             workers.shutdownNow();
         }
+    }
+
+    @Test
+    void subscriptionIsOnlyAddedWhileItsDeviceIsRegistered() throws Exception {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+        Registry registry = upnpService.getRegistry();
+        LocalDevice device = SampleData.createLocalDevice();
+        LocalGENASubscription subscription = newLocalSubscription(SampleData.getFirstService(device), "subscription");
+        assertFalse(registry.addLocalSubscriptionIfCapacity(subscription, 1));
+
+        registry.addDevice(device);
+        assertTrue(registry.addLocalSubscriptionIfCapacity(subscription, 1));
+        registry.removeDevice(device);
+        assertNull(registry.getLocalSubscription(subscription.getSubscriptionId()));
+        assertFalse(registry.addLocalSubscriptionIfCapacity(subscription, 1));
+
+        // Another device with the same UDN has other services
+        registry.addDevice(SampleData.createLocalDevice());
+        assertFalse(registry.addLocalSubscriptionIfCapacity(subscription, 1));
     }
 
     @Test

@@ -605,7 +605,11 @@ public class RegistryImpl implements Registry {
     public boolean addLocalSubscriptionIfCapacity(LocalGENASubscription subscription, int maxCount) {
         localItemsLock.writeLock().lock();
         try {
-            return localItems.getSubscriptionItems().size() < maxCount && localItems.addSubscription(subscription);
+            // The device might have been removed while the subscription request was being processed, nothing would
+            // remove its subscription then
+            Device root = subscription.getService().getDevice().getRoot();
+            return localItems.get(root.getIdentity().getUdn(), true) == root
+                    && localItems.getSubscriptionItems().size() < maxCount && localItems.addSubscription(subscription);
         } finally {
             localItemsLock.writeLock().unlock();
         }

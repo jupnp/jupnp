@@ -59,6 +59,9 @@ import org.slf4j.LoggerFactory;
  */
 public abstract class LocalGENASubscription extends GENASubscription<LocalService> implements PropertyChangeListener {
 
+    // The subscriber decides how long it takes to deliver the initial event and the changes queued behind it
+    private static final int MAX_INITIAL_EVENT_CHANGES = 64;
+
     private final Logger logger = LoggerFactory.getLogger(LocalGENASubscription.class);
 
     final List<URL> callbackURLs;
@@ -177,9 +180,16 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
         Collection<StateVariableValue> newValues = (Collection) e.getNewValue();
         List<StateVariableValue> changes = selectChanges(newValues);
         if (initialEventChanges != null) {
-            if (!changes.isEmpty()) {
-                initialEventChanges.addLast(changes);
+            if (changes.isEmpty()) {
+                return;
             }
+            if (initialEventChanges.size() >= MAX_INITIAL_EVENT_CHANGES) {
+                logger.debug("Subscriber doesn't keep up with events, ending subscription: {}", this);
+                clearInitialEventChanges();
+                initialEventChangesExceeded();
+                return;
+            }
+            initialEventChanges.addLast(changes);
         } else {
             setCurrentValues(changes);
             if (!changes.isEmpty()) {
@@ -303,6 +313,15 @@ public abstract class LocalGENASubscription extends GENASubscription<LocalServic
         } finally {
             clearInitialEventChanges();
         }
+    }
+
+    /**
+     * Called with the monitor of this subscription held when the state of the service changed too often while the
+     * initial event and the changes queued behind it are delivered. Ends the subscription: skipping events would leave
+     * a gap in the sequence, so the subscriber has to subscribe again.
+     */
+    protected void initialEventChangesExceeded() {
+        end(null);
     }
 
     public synchronized void clearInitialEventChanges() {
