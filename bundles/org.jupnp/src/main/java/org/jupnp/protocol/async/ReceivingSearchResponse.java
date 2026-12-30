@@ -19,6 +19,7 @@ import java.util.concurrent.Executor;
 
 import org.jupnp.UpnpService;
 import org.jupnp.UpnpServiceConfiguration;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.message.IncomingDatagramMessage;
@@ -88,9 +89,9 @@ public class ReceivingSearchResponse extends ReceivingAsync<IncomingSearchRespon
         try {
             rd = new RemoteDevice(rdIdentity);
         } catch (ValidationException e) {
-            logger.warn("Validation errors of device during discovery: {}", rdIdentity);
+            logger.warn("Validation errors of device during discovery: {}", ModelUtil.toLogString(rdIdentity));
             for (ValidationError validationError : e.getErrors()) {
-                logger.warn(validationError.toString());
+                logger.warn("{}", ModelUtil.toLogString(validationError));
             }
             return;
         }

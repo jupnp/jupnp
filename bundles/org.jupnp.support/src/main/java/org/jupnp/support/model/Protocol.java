@@ -15,6 +15,7 @@
  */
 package org.jupnp.support.model;
 
+import org.jupnp.model.ModelUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,7 +52,7 @@ public enum Protocol {
                 return protocol;
             }
         }
-        LOGGER.info("Unsupported OTHER protocol string: {}", s);
+        LOGGER.info("Unsupported OTHER protocol string: {}", ModelUtil.toLogString(s));
         return OTHER;
     }
 }

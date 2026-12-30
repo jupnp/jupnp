@@ -23,6 +23,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.FactoryConfigurationError;
 
 import org.jupnp.model.Constants;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.XMLUtil;
 import org.jupnp.model.message.UpnpMessage;
@@ -208,7 +209,7 @@ public class GENAEventProcessorImpl extends PooledXmlProcessor implements GENAEv
 
     @Override
     public void warning(SAXParseException e) throws SAXException {
-        logger.warn(e.toString());
+        logger.warn("{}", ModelUtil.toLogString(e));
     }
 
     @Override

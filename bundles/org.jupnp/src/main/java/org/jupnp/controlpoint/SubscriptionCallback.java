@@ -17,6 +17,7 @@ package org.jupnp.controlpoint;
 
 import java.util.List;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.UserConstants;
 import org.jupnp.model.gena.CancelReason;
@@ -29,6 +30,7 @@ import org.jupnp.model.meta.RemoteService;
 import org.jupnp.model.meta.Service;
 import org.jupnp.protocol.ProtocolCreationException;
 import org.jupnp.protocol.sync.SendingSubscribe;
+import org.jupnp.util.Exceptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -365,16 +367,18 @@ public abstract class SubscriptionCallback implements Runnable {
      * the subscription or simply create an error report/log.
      * </p>
      * <p>
-     * The default implementation will log the exception at <code>INFO</code> level, and
-     * the invalid XML at <code>TRACE</code> level.
+     * The default implementation will log the cause at <code>INFO</code> level, and the exception with
+     * its stack trace and the invalid XML at <code>TRACE</code> level.
      * </p>
      *
      * @param remoteGENASubscription The established subscription.
      * @param e Call {@link org.jupnp.model.UnsupportedDataException#getData()} to access the invalid XML.
      */
     protected void invalidMessage(RemoteGENASubscription remoteGENASubscription, UnsupportedDataException e) {
-        logger.info("Invalid event message received", e);
+        // The exception and its causes quote the event in their messages
+        logger.info("Invalid event message received: {}", ModelUtil.toLogString(Exceptions.unwrap(e)));
         if (logger.isTraceEnabled()) {
+            logger.trace("Invalid event message received", e);
             logger.trace("------------------------------------------------------------------------------");
             logger.trace(e.getData() != null ? e.getData().toString() : "null");
             logger.trace("------------------------------------------------------------------------------");

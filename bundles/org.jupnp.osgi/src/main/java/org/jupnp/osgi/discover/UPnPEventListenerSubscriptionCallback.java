@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jupnp.controlpoint.SubscriptionCallback;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.GENASubscription;
@@ -150,17 +151,18 @@ public class UPnPEventListenerSubscriptionCallback extends SubscriptionCallback 
         }
         failedBefore = true;
 
-        logger.error("Failed to establish subscription for device {} service {}.", getDeviceId(), getServiceId());
+        logger.error("Failed to establish subscription for device {} service {}.", ModelUtil.toLogString(getDeviceId()),
+                ModelUtil.toLogString(getServiceId()));
 
         if (responseStatus != null) {
             logger.error("Response status code: {}", responseStatus.getStatusCode());
-            logger.error("Response status message: {}", responseStatus.getStatusMessage());
-            logger.error("Response details: {}", responseStatus.getResponseDetails());
+            logger.error("Response status message: {}", ModelUtil.toLogString(responseStatus.getStatusMessage()));
+            logger.error("Response details: {}", ModelUtil.toLogString(responseStatus.getResponseDetails()));
         }
         if (exception != null) {
-            logger.error("Exception: {}", exception.getMessage());
+            logger.error("Exception: {}", ModelUtil.toLogString(exception.getMessage()));
         }
-        logger.error("Default message: {}", defaultMsg);
+        logger.error("Default message: {}", ModelUtil.toLogString(defaultMsg));
     }
 
     @Override
@@ -182,7 +184,8 @@ public class UPnPEventListenerSubscriptionCallback extends SubscriptionCallback 
                     getDeviceId(), getServiceId());
         } else {
             logger.error("Subscription {} for device {} service {} ended with reason {}.",
-                    subscription.getSubscriptionId(), getDeviceId(), getServiceId(), reason);
+                    ModelUtil.toLogString(subscription.getSubscriptionId()), ModelUtil.toLogString(getDeviceId()),
+                    ModelUtil.toLogString(getServiceId()), reason);
             if (reason == CancelReason.RENEWAL_FAILED) {
                 // Neither is the device gone nor did anybody unsubscribe, a renewal request has failed
                 subscriptionLost.set(true);
@@ -208,8 +211,9 @@ public class UPnPEventListenerSubscriptionCallback extends SubscriptionCallback 
             Object value = OSGiDataConverter.toOSGiValue(variable.getDatatype(), variable.getValue());
 
             if (value == null) {
-                logger.error("Cannot convert variable {} to OSGi type {}.", variable.getStateVariable().getName(),
-                        variable.getDatatype().getDisplayString());
+                logger.error("Cannot convert variable {} to OSGi type {}.",
+                        ModelUtil.toLogString(variable.getStateVariable().getName()),
+                        ModelUtil.toLogString(variable.getDatatype().getDisplayString()));
                 // A Dictionary cannot hold null values: leave this variable out, the others are still delivered
                 continue;
             }
@@ -224,8 +228,9 @@ public class UPnPEventListenerSubscriptionCallback extends SubscriptionCallback 
 
     @Override
     protected void eventsMissed(GENASubscription subscription, int numberOfMissedEvents) {
-        logger.warn("Subscription {} for device {} service {} missed {} events.", subscription.getSubscriptionId(),
-                getDeviceId(), getServiceId(), numberOfMissedEvents);
+        logger.warn("Subscription {} for device {} service {} missed {} events.",
+                ModelUtil.toLogString(subscription.getSubscriptionId()), ModelUtil.toLogString(getDeviceId()),
+                ModelUtil.toLogString(getServiceId()), numberOfMissedEvents);
     }
 
     @Override

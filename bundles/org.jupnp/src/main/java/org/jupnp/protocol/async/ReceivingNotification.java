@@ -16,6 +16,7 @@
 package org.jupnp.protocol.async;
 
 import org.jupnp.UpnpService;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationError;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.message.IncomingDatagramMessage;
@@ -93,9 +94,9 @@ public class ReceivingNotification extends ReceivingAsync<IncomingNotificationRe
         try {
             rd = new RemoteDevice(rdIdentity);
         } catch (ValidationException e) {
-            logger.warn("Validation errors of device during discovery: {}", rdIdentity);
+            logger.warn("Validation errors of device during discovery: {}", ModelUtil.toLogString(rdIdentity));
             for (ValidationError validationError : e.getErrors()) {
-                logger.warn(validationError.toString());
+                logger.warn("{}", ModelUtil.toLogString(validationError));
             }
             return;
         }

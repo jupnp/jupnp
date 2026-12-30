@@ -45,6 +45,7 @@ import javax.xml.validation.Validator;
 import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathFactory;
 
+import org.jupnp.model.ModelUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.CDATASection;
@@ -468,7 +469,7 @@ public abstract class DOMParser<D extends DOM> implements ErrorHandler, EntityRe
 
     @Override
     public void warning(SAXParseException e) throws SAXException {
-        logger.warn(e.toString());
+        logger.warn("{}", ModelUtil.toLogString(e));
     }
 
     @Override

@@ -71,6 +71,28 @@ class SpecificationViolationReporterTest {
     }
 
     @Test
+    void replacesControlCharactersInFormatAndArguments() {
+        SpecificationViolationReporter.report("UPC must be 12 digits: '0\nforged' for device '{}'",
+                "Printer\r\nforged");
+
+        assertEquals(
+                "UPnP specification violation: UPC must be 12 digits: '0?forged' for device " + "'Printer??forged'",
+                appender.list.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @SuppressWarnings({ "rawtypes", "unchecked" })
+    void replacesControlCharactersInDevice() throws Exception {
+        RemoteDevice device = new RemoteDevice(new RemoteDeviceIdentity(new UDN("printer\nforged"), 1800,
+                URI.create("http://localhost:8080/device.xml").toURL(), null, null));
+
+        SpecificationViolationReporter.report((Device) device, "Invalid value '{}'", "x");
+
+        assertEquals("UPnP specification violation of device '" + device.toString().replace("\n", "?")
+                + "': Invalid value 'x'", appender.list.get(0).getFormattedMessage());
+    }
+
+    @Test
     @SuppressWarnings({ "rawtypes", "unchecked" })
     void replacesAllPlaceholdersWithDevice() throws Exception {
         RemoteDevice device = new RemoteDevice(new RemoteDeviceIdentity(UDN.uniqueSystemIdentifier("test-device"), 1800,

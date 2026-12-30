@@ -35,6 +35,7 @@ import org.jupnp.binding.staging.MutableService;
 import org.jupnp.binding.staging.MutableStateVariable;
 import org.jupnp.binding.xml.Descriptor.Service.ATTRIBUTE;
 import org.jupnp.binding.xml.Descriptor.Service.ELEMENT;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.XMLUtil;
 import org.jupnp.model.meta.Action;
@@ -498,7 +499,7 @@ public class UDA10ServiceDescriptorBinderImpl implements ServiceDescriptorBinder
 
     @Override
     public void warning(SAXParseException e) throws SAXException {
-        logger.warn(e.toString());
+        logger.warn("{}", ModelUtil.toLogString(e));
     }
 
     @Override

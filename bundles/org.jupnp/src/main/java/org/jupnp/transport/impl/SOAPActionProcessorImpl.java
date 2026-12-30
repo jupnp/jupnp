@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import org.jupnp.model.Constants;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.XMLUtil;
 import org.jupnp.model.action.ActionArgumentValue;
@@ -673,7 +674,7 @@ public class SOAPActionProcessorImpl extends PooledXmlProcessor implements SOAPA
 
     @Override
     public void warning(SAXParseException e) throws SAXException {
-        logger.warn(e.toString());
+        logger.warn("{}", ModelUtil.toLogString(e));
     }
 
     @Override

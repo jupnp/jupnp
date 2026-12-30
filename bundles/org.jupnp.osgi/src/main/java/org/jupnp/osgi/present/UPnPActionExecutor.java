@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.Dictionary;
 import java.util.Hashtable;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.action.ActionArgumentValue;
 import org.jupnp.model.action.ActionException;
 import org.jupnp.model.action.ActionExecutor;
@@ -84,14 +85,14 @@ class UPnPActionExecutor implements ActionExecutor {
                             actionInvocation.setOutput(key, value);
                         } catch (InvalidValueException e) {
                             logger.error("Error executing action {} variable {}.", action.getName(), key);
-                            logger.error(e.getMessage());
+                            logger.error("{}", ModelUtil.toLogString(e.getMessage()));
                         }
                     }
                 }
             }
         } catch (Exception e) {
             logger.error("Error executing action ({}).", action.getName());
-            logger.error(e.getMessage());
+            logger.error("{}", ModelUtil.toLogString(e.getMessage()));
         }
     }
 }

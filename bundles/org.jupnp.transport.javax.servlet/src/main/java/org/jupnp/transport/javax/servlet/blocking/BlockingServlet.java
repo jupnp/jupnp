@@ -22,6 +22,7 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.Connection;
 import org.jupnp.transport.Router;
 import org.jupnp.transport.javax.servlet.ServletConnection;
@@ -87,7 +88,7 @@ public class BlockingServlet extends HttpServlet {
             // as per AsyncContext specification
             resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             logger.warn("{}", String.format("BlockingServlet timed out: id: %3d, duration: %,4d, request: %s", counter,
-                    duration, req));
+                    duration, ModelUtil.toLogString(req)));
         }
     }
 }

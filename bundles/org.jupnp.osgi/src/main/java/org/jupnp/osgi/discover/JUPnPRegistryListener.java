@@ -19,6 +19,7 @@ import java.util.Hashtable;
 import java.util.Map;
 
 import org.jupnp.UpnpService;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.osgi.impl.UPnPDeviceImpl;
@@ -125,8 +126,8 @@ class JUPnPRegistryListener extends DefaultRegistryListener {
                         upnpDevice.getDescriptions(null));
                 deviceBindings.put(device, new UPnPDeviceBinding(registration, tracker));
             } catch (InvalidSyntaxException e) {
-                logger.error("Cannot add remote ({}).", device.getIdentity().getUdn().toString());
-                logger.error(e.getMessage());
+                logger.error("Cannot add remote ({}).", ModelUtil.toLogString(device.getIdentity().getUdn()));
+                logger.error("{}", ModelUtil.toLogString(e.getMessage()));
             }
         }
     }
@@ -150,7 +151,7 @@ class JUPnPRegistryListener extends DefaultRegistryListener {
         if (device instanceof RemoteDevice) {
             UPnPDeviceBinding data = deviceBindings.get(device);
             if (data == null) {
-                logger.warn("Unknown device {} removed.", device.getIdentity().getUdn().toString());
+                logger.warn("Unknown device {} removed.", ModelUtil.toLogString(device.getIdentity().getUdn()));
             } else {
                 data.getServiceRegistration().unregister();
                 data.getServiceTracker().close();

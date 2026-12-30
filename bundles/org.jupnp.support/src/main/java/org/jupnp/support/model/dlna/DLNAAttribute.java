@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
+import org.jupnp.model.ModelUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -145,7 +146,8 @@ public abstract class DLNAAttribute<T> {
                         e.toString());
                 attr = null;
             } catch (ReflectiveOperationException e) {
-                LOGGER.error("Error instantiating DLNA attribute of type '{}' with value: {}", type, attributeValue, e);
+                LOGGER.error("Error instantiating DLNA attribute of type '{}' with value: {}", type,
+                        ModelUtil.toLogString(attributeValue), e);
             }
         }
         return attr;

@@ -29,6 +29,7 @@ import java.util.Set;
 public class ModelUtil {
 
     private static final int MAX_DIAGNOSTIC_STRING_LENGTH = 80;
+    private static final int MAX_LOG_STRING_LENGTH = 1024;
 
     /**
      * True if this class is executing on an Android runtime
@@ -204,6 +205,23 @@ public class ModelUtil {
      *         separators replaced by <code>?</code>, so the value can neither fill the log nor add lines to it.
      */
     public static String toDiagnosticString(Object value) {
+        return toSingleLine(value, MAX_DIAGNOSTIC_STRING_LENGTH);
+    }
+
+    /**
+     * Same as {@link #toDiagnosticString(Object)} for longer texts that contain values of a remote peer, e.g. the
+     * message of an exception or the string representation of a device. The text is cut off after 1024 characters.
+     * <p>
+     * Don't log an exception with its stack trace if it quotes such a value, the messages would not be changed.
+     *
+     * @param value The value, its string representation is used.
+     * @return The string representation on a single line, without control characters.
+     */
+    public static String toLogString(Object value) {
+        return toSingleLine(value, MAX_LOG_STRING_LENGTH);
+    }
+
+    private static String toSingleLine(Object value, int maxLength) {
         String s;
         try {
             s = String.valueOf(value);
@@ -211,11 +229,12 @@ public class ModelUtil {
             // Like SLF4J: an object that fails validation may not have a working toString()
             s = "[FAILED toString() of " + value.getClass().getName() + "]";
         }
-        boolean truncated = s.length() > MAX_DIAGNOSTIC_STRING_LENGTH;
+        boolean truncated = s.length() > maxLength;
         if (truncated) {
-            s = s.substring(0, MAX_DIAGNOSTIC_STRING_LENGTH);
+            s = s.substring(0, maxLength);
         }
-        s = s.replaceAll("[\\p{Cntrl}\u0085\u2028\u2029]", "?");
+        // Cc are all control characters, also those above ASCII like NEL and CSI
+        s = s.replaceAll("[\\p{Cc}\u2028\u2029]", "?");
         return truncated ? s + "…" : s;
     }
 

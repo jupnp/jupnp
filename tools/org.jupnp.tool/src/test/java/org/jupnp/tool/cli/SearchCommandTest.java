@@ -71,6 +71,38 @@ class SearchCommandTest extends AbstractTestCase {
         assertTrue(index101 < index255);
     }
 
+    /**
+     * Tests whether control characters in the values of a device are replaced when results are printed during add().
+     */
+    @Test
+    void testSearchResultNoSortWithControlCharacters() {
+        createSilentTool();
+        SearchResultPrinter res = new SearchCommand(tool).new SearchResultPrinter("none", false);
+        res.add("192.168.3.1", "Light\u001b]0;title\u0007\u001b[2J", "1\r192.168.3.50     Office NAS", "ACME\n",
+                "uuid:lamp\u009b2J");
+        String s = out.toString();
+        releaseSilentTool();
+
+        assertEquals("192.168.3.1      Light?]0;title??[2J      1?192.168.3.50     Office NAS" + System.lineSeparator(),
+                s);
+    }
+
+    /**
+     * Tests whether control characters in the values of a device are replaced when results are printed as table.
+     */
+    @Test
+    void testSearchResultSortedWithControlCharacters() {
+        SearchResultPrinter res = new SearchCommand(tool).new SearchResultPrinter("ip", true);
+        res.add("192.168.3.1", "Light\u001b]0;title\u0007\u001b[2J", "1\r192.168.3.50     Office NAS", "ACME\n",
+                "uuid:lamp\u009b2J");
+        String s = res.asBody();
+
+        // header and one device
+        assertEquals(2, s.split("\n").length);
+        assertTrue(s.contains("192.168.3.1    Light?]0;title??[2J    ACME?           "
+                + "1?192.168.3.50     Office NAS    uuid:lamp?2J    \n"));
+    }
+
     @Test
     void testSearchNoSort() {
         checkCommandLine(tool, JUPnPTool.RC_OK, "search");

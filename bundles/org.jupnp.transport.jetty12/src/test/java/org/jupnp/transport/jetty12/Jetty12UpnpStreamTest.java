@@ -16,8 +16,10 @@
 package org.jupnp.transport.jetty12;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -26,6 +28,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -35,11 +38,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.eclipse.jetty.http.HttpURI;
 import org.eclipse.jetty.io.Connection;
 import org.eclipse.jetty.server.Connector;
+import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.jupnp.mock.MockProtocolFactory;
 import org.jupnp.mock.MockRouter;
 import org.jupnp.model.message.StreamRequestMessage;
@@ -65,6 +72,40 @@ class Jetty12UpnpStreamTest {
 
         assertEquals(1, failures.size());
         assertSame(rejection, failures.get(0));
+    }
+
+    /**
+     * Jetty does not reject line separators above ASCII in the query of a request.
+     */
+    @ParameterizedTest
+    @CsvSource({ "GET, /x?a\u0085forged", "GET, /x?a\u009Bforged", "GET, /x?a\u2028forged", "GET, /x?a\u2029forged",
+            "FORGED\u0085, /" })
+    void messageOfInvalidRequestIsSingleLine(String method, String pathQuery) {
+        HttpURI uri = HttpURI.from("http", "127.0.0.1", 80, pathQuery);
+        assertEquals(pathQuery, uri.getPathQuery());
+        Request request = (Request) Proxy.newProxyInstance(Request.class.getClassLoader(),
+                new Class<?>[] { Request.class }, (proxy, invoked, args) -> {
+                    switch (invoked.getName()) {
+                        case "getMethod":
+                            return method;
+                        case "getHttpURI":
+                            return uri;
+                        default:
+                            throw new AssertionError(invoked);
+                    }
+                });
+        List<Throwable> failures = new ArrayList<>();
+        Jetty12UpnpStream stream = new Jetty12UpnpStream(null, request, null,
+                Callback.from(() -> fail("Invalid request was processed"), failures::add));
+
+        stream.run();
+
+        // The stream logs the same exception
+        assertEquals(1, failures.size());
+        String message = failures.get(0).getMessage();
+        assertTrue(message.toLowerCase().contains("forged"), message);
+        assertFalse(message.matches("(?s).*[\\p{Cc}\u0080-\u009F\u2028\u2029].*"), message);
+        assertNull(failures.get(0).getCause());
     }
 
     @Test

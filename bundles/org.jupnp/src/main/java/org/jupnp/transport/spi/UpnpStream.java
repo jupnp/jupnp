@@ -18,6 +18,7 @@ package org.jupnp.transport.spi;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpResponse;
@@ -92,7 +93,7 @@ public abstract class UpnpStream implements Runnable {
 
         if (!isHostHeaderAcceptable(requestMsg)) {
             logger.warn("Rejecting stream request, HOST header is not an IP address: {}",
-                    requestMsg.getHeaders().getFirstHeader(UpnpHeader.Type.HOST.getHttpName()));
+                    ModelUtil.toLogString(requestMsg.getHeaders().getFirstHeader(UpnpHeader.Type.HOST.getHttpName())));
             return new StreamResponseMessage(UpnpResponse.Status.BAD_REQUEST);
         }
 

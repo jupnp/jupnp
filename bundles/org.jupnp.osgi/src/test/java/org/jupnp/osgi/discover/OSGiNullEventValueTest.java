@@ -25,6 +25,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.jupnp.controlpoint.SubscriptionCallback;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.RemoteGENASubscription;
@@ -49,6 +50,11 @@ import org.jupnp.model.types.UnsignedIntegerFourBytes;
 import org.jupnp.osgi.impl.UPnPDeviceImpl;
 import org.jupnp.osgi.impl.UPnPServiceImpl;
 import org.osgi.service.upnp.UPnPEventListener;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 class OSGiNullEventValueTest {
 
@@ -66,7 +72,8 @@ class OSGiNullEventValueTest {
                                 new StateVariableTypeDetails(Datatype.Builtin.BOOLEAN.getDatatype())),
                         new StateVariable("Target",
                                 new StateVariableTypeDetails(Datatype.Builtin.BOOLEAN.getDatatype())),
-                        new StateVariable("Vendor", new StateVariableTypeDetails(new CustomDatatype("vendor"))) });
+                        new StateVariable("Vendor",
+                                new StateVariableTypeDetails(new CustomDatatype("vendor\r\nforged"))) });
         RemoteDevice device = new RemoteDevice(
                 new RemoteDeviceIdentity(new UDN("lamp"), 1800, new URL("http://127.0.0.1/description.xml"), null,
                         null),
@@ -155,5 +162,25 @@ class OSGiNullEventValueTest {
         assertEquals(1, events.size());
         assertEquals(1, events.get(0).size());
         assertEquals(Boolean.TRUE, events.get(0).get("Status"));
+    }
+
+    /**
+     * The datatype is part of the service descriptor, it must not be able to add lines to the log.
+     */
+    @Test
+    void vendorDatatypeIsLoggedOnSingleLine() {
+        Logger logger = (Logger) LoggerFactory.getLogger(SubscriptionCallback.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            receive(0, "Vendor", "something");
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertEquals(1, appender.list.size());
+        assertEquals("Cannot convert variable Vendor to OSGi type vendor??forged.",
+                appender.list.get(0).getFormattedMessage());
     }
 }

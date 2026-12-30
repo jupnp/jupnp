@@ -26,6 +26,7 @@ import java.util.Map;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.Connection;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
@@ -106,11 +107,12 @@ public abstract class ServletUpnpStream extends UpnpStream {
             requestMessage = new StreamRequestMessage(UpnpRequest.Method.getByHttpName(requestMethod),
                     URI.create(requestURI));
         } catch (IllegalArgumentException e) {
-            throw new RuntimeException("Invalid request URI: " + requestURI, e);
+            // Without the cause: its message contains the received text, which must not add lines to the log
+            throw new RuntimeException("Invalid request URI: " + ModelUtil.toLogString(e.getMessage()));
         }
 
         if (requestMessage.getOperation().getMethod().equals(UpnpRequest.Method.UNKNOWN)) {
-            throw new RuntimeException("Method not supported: " + requestMethod);
+            throw new RuntimeException("Method not supported: " + ModelUtil.toLogString(requestMethod));
         }
 
         // Connection wrapper

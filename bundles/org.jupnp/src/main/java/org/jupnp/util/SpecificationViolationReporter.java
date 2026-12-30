@@ -15,6 +15,7 @@
  */
 package org.jupnp.util;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.DeviceIdentity;
 import org.jupnp.model.meta.Service;
@@ -53,9 +54,20 @@ public class SpecificationViolationReporter {
     // The arguments are passed to SLF4J as one flat array; passing the array next to other arguments would log it as a
     // single "[a, b]" argument and leave the remaining placeholders unreplaced.
     private void _report(String format, Object... arguments) {
-        if (enabled) {
-            logger.warn("UPnP specification violation: " + format, arguments);
+        if (enabled && logger.isWarnEnabled()) {
+            logger.warn("UPnP specification violation: " + ModelUtil.toLogString(format), clean(arguments));
         }
+    }
+
+    // Most of what is reported was sent by a peer, and callers also put such text into the format. Only a Throwable
+    // in the last position is left as it is, SLF4J logs that one as the exception.
+    private static Object[] clean(Object[] arguments) {
+        Object[] cleaned = new Object[arguments.length];
+        for (int i = 0; i < arguments.length; i++) {
+            boolean exception = i == arguments.length - 1 && arguments[i] instanceof Throwable;
+            cleaned[i] = exception ? arguments[i] : ModelUtil.toLogString(arguments[i]);
+        }
+        return cleaned;
     }
 
     private void _report(Device<DeviceIdentity, Device, Service> device, String format, Object... arguments) {
@@ -66,7 +78,8 @@ public class SpecificationViolationReporter {
                 Object[] deviceAndArguments = new Object[arguments.length + 1];
                 deviceAndArguments[0] = device;
                 System.arraycopy(arguments, 0, deviceAndArguments, 1, arguments.length);
-                logger.warn("UPnP specification violation of device '{}': " + format, deviceAndArguments);
+                logger.warn("UPnP specification violation of device '{}': " + ModelUtil.toLogString(format),
+                        clean(deviceAndArguments));
             }
         }
     }
@@ -82,7 +95,9 @@ public class SpecificationViolationReporter {
     /**
      * Logs a specification violation as a warning, using SLF4J's {@code {}} placeholders in {@code format}. As with
      * SLF4J, a {@link Throwable} as the last argument is logged as the exception with its stack trace and does not
-     * fill a placeholder, so pass e.g. its message instead to keep the report on a single line.
+     * fill a placeholder, so pass e.g. its message instead to keep the report on a single line. Control characters in
+     * the format and in the other arguments are replaced, see {@link ModelUtil#toLogString(Object)}: the reported
+     * values usually come from the network and must not be able to add lines to the log.
      */
     public static void report(String format, Object... arguments) {
         INSTANCE._report(format, arguments);

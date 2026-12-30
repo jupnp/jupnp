@@ -294,14 +294,22 @@ public class Headers implements Map<String, List<String>> {
         StringBuilder headerString = new StringBuilder(512);
         for (Entry<String, List<String>> headerEntry : entrySet()) {
 
-            headerString.append(headerEntry.getKey()).append(": ");
+            headerString.append(toSingleLine(headerEntry.getKey())).append(": ");
 
             for (String v : headerEntry.getValue()) {
-                headerString.append(v).append(",");
+                headerString.append(toSingleLine(v)).append(",");
             }
             headerString.delete(headerString.length() - 1, headerString.length());
             headerString.append("\r\n");
         }
         return headerString.toString();
+    }
+
+    /**
+     * Names and values can contain data of remote peers, e.g. the UDN of a discovered device as search target. A line
+     * break in it must not end the header line, or the peer could append headers of its own or end the header section.
+     */
+    private static String toSingleLine(String s) {
+        return s == null ? null : s.replace((char) CR, ' ').replace((char) LF, ' ');
     }
 }

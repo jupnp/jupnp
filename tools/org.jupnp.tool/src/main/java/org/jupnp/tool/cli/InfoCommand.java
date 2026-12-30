@@ -18,6 +18,7 @@ package org.jupnp.tool.cli;
 import java.util.List;
 
 import org.jupnp.UpnpService;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.header.STAllHeader;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.registry.Registry;
@@ -61,7 +62,7 @@ public class InfoCommand {
         for (RemoteDevice device : registry.getRemoteDevices()) {
             String ipAddress = device.getIdentity().getDescriptorURL().getHost();
             String udn = device.getIdentity().getUdn().getIdentifierString();
-            LOGGER.info("ip: {}, udn={}", ipAddress, udn);
+            LOGGER.info("ip: {}, udn={}", ipAddress, ModelUtil.toLogString(udn));
 
             for (String ipAddressOrUdn : ipAddressOrUdns) {
                 boolean match = false;
@@ -87,7 +88,7 @@ public class InfoCommand {
     }
 
     private void showDeviceInfo(RemoteDevice device, String searchCriteria, boolean verbose) {
-        LOGGER.info("{}", device);
+        LOGGER.info("{}", ModelUtil.toLogString(device));
         sb = new StringBuilder();
         sb.append("Device info for ");
         sb.append(searchCriteria);
@@ -135,7 +136,8 @@ public class InfoCommand {
             sb.append("\n");
             sb.append(desc);
             sb.append("\t\t\t\t", 0, 3 - (desc.length() / 8));
-            sb.append(s);
+            // the value is provided by the remote device, its control characters must not reach the terminal
+            sb.append(PrintUtils.printable(s));
         }
     }
 

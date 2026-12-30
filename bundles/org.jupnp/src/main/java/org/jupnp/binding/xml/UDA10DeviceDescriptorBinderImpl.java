@@ -29,6 +29,7 @@ import org.jupnp.binding.staging.MutableDevice;
 import org.jupnp.binding.staging.MutableIcon;
 import org.jupnp.binding.staging.MutableService;
 import org.jupnp.binding.xml.Descriptor.Device.ELEMENT;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.Namespace;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.XMLUtil;
@@ -270,7 +271,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
                 try {
                     descriptor.dlnaDocs.add(DLNADoc.valueOf(txt));
                 } catch (InvalidValueException e) {
-                    logger.info("Invalid X_DLNADOC value, ignoring value: {}", txt);
+                    logger.info("Invalid X_DLNADOC value, ignoring value: {}", ModelUtil.toLogString(txt));
                 }
             } else if (ELEMENT.X_DLNACAP.equals(deviceNodeChild)
                     && Descriptor.Device.DLNA_PREFIX.equals(deviceNodeChild.getPrefix())) {
@@ -591,7 +592,7 @@ public class UDA10DeviceDescriptorBinderImpl implements DeviceDescriptorBinder, 
 
     @Override
     public void warning(SAXParseException e) throws SAXException {
-        logger.warn(e.toString());
+        logger.warn("{}", ModelUtil.toLogString(e));
     }
 
     @Override

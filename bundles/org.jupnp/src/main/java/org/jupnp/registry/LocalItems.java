@@ -25,6 +25,7 @@ import java.util.Random;
 import java.util.Set;
 
 import org.jupnp.model.DiscoveryOptions;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.gena.CancelReason;
 import org.jupnp.model.gena.LocalGENASubscription;
 import org.jupnp.model.meta.LocalDevice;
@@ -92,7 +93,8 @@ class LocalItems extends RegistryItems<LocalDevice, LocalGENASubscription> {
         // the remote device is untrusted network input and must not prevent registration of a local device
         RemoteDevice remoteDevice = registry.getRemoteDevice(localDevice.getIdentity().getUdn(), false);
         if (remoteDevice != null) {
-            logger.warn("Removing remote device {} which claims the UDN of local device {}", remoteDevice, localDevice);
+            logger.warn("Removing remote device {} which claims the UDN of local device {}",
+                    ModelUtil.toLogString(remoteDevice), localDevice);
             registry.removeDevice(remoteDevice.getRoot());
         }
 

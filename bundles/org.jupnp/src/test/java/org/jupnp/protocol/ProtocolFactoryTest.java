@@ -41,6 +41,11 @@ import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.model.meta.RemoteDeviceIdentity;
 import org.jupnp.protocol.sync.ReceivingEvent;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * @author Christian Bauer
@@ -74,6 +79,31 @@ class ProtocolFactoryTest {
                 "");
         protocol = upnpService.getProtocolFactory().createReceivingSync(message);
         assertInstanceOf(ReceivingEvent.class, protocol);
+    }
+
+    @Test
+    void receivingEventWithLineBreakInPathIsLoggedOnOneLine() throws Exception {
+        MockUpnpService upnpService = new MockUpnpService();
+        upnpService.startup();
+
+        Logger logger = (Logger) LoggerFactory.getLogger(ProtocolFactory.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            StreamRequestMessage message = new StreamRequestMessage(UpnpRequest.Method.NOTIFY,
+                    URI.create("/dev/1234/upnp-org/SwitchPower" + Namespace.EVENTS + Namespace.CALLBACK_FILE
+                            + "%0d%0aforged%20log%20line"),
+                    "");
+            ReceivingSync protocol = upnpService.getProtocolFactory().createReceivingSync(message);
+            assertInstanceOf(ReceivingEvent.class, protocol);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertEquals(1, appender.list.size());
+        assertEquals("Fixing trailing garbage in event message path: /dev/1234/upnp-org/SwitchPower" + Namespace.EVENTS
+                + Namespace.CALLBACK_FILE + "??forged log line", appender.list.get(0).getFormattedMessage());
     }
 
     @Test

@@ -25,6 +25,7 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.Connection;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.transport.Router;
@@ -65,8 +66,8 @@ public class AsyncServlet extends HttpServlet {
 
         final long startTime = System.currentTimeMillis();
         final int counter = mCounter++;
-        logger.info("{}",
-                String.format("HttpServlet.service(): id: %3d, request URI: %s", counter, req.getRequestURI()));
+        logger.info("{}", String.format("HttpServlet.service(): id: %3d, request URI: %s", counter,
+                ModelUtil.toLogString(req.getRequestURI())));
         logger.debug("Handling Servlet request asynchronously: {}", req);
 
         AsyncContext async = req.startAsync();

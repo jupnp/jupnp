@@ -16,6 +16,7 @@
 package org.jupnp.protocol.sync;
 
 import org.jupnp.UpnpService;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ServiceReference;
 import org.jupnp.model.UnsupportedDataException;
 import org.jupnp.model.gena.RemoteGENASubscription;
@@ -53,7 +54,7 @@ public class ReceivingEvent extends ReceivingSync<StreamRequestMessage, Outgoing
     protected OutgoingEventResponseMessage executeSync() throws RouterException {
 
         if (!getInputMessage().isContentTypeTextUDA()) {
-            logger.warn("Received without or with invalid Content-Type: {}", getInputMessage());
+            logger.warn("Received without or with invalid Content-Type: {}", ModelUtil.toLogString(getInputMessage()));
             // We continue despite the invalid UPnP message because we can still hope to convert the content
             // return new StreamResponseMessage(new UpnpResponse(UpnpResponse.Status.UNSUPPORTED_MEDIA_TYPE));
         }

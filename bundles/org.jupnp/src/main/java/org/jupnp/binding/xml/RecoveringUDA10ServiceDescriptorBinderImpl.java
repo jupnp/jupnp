@@ -15,6 +15,7 @@
  */
 package org.jupnp.binding.xml;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.meta.Service;
 import org.jupnp.util.SpecificationViolationReporter;
@@ -39,7 +40,7 @@ public class RecoveringUDA10ServiceDescriptorBinderImpl extends UDA10ServiceDesc
             String fixedXml = fixWrongNamespaces(descriptorXml);
             return super.describe(undescribedService, fixedXml);
         } catch (DescriptorBindingException e) {
-            logger.warn(e.getMessage());
+            logger.warn("Parsing of service descriptor failed: {}", ModelUtil.toLogString(e.getMessage()));
         }
         return null;
     }

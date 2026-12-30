@@ -18,6 +18,7 @@ package org.jupnp.support.model.dlna.message.header;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.header.InvalidHeaderException;
 import org.jupnp.model.message.header.UpnpHeader;
 import org.slf4j.Logger;
@@ -151,7 +152,8 @@ public abstract class DLNAHeader<T> extends UpnpHeader<T> {
                         e.toString());
                 upnpHeader = null;
             } catch (ReflectiveOperationException e) {
-                LOGGER.error("Error instantiating header of type '{}' with value: {}", type, headerValue, e);
+                LOGGER.error("Error instantiating header of type '{}' with value: {}", type,
+                        ModelUtil.toLogString(headerValue), e);
             }
 
         }

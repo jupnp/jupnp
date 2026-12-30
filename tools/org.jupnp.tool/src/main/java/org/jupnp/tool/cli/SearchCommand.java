@@ -238,6 +238,12 @@ public class SearchCommand {
         }
 
         public void add(String ip, String model, String serialNumber, String manu, String udn) {
+            // the values are provided by the remote device, their control characters must not reach the terminal
+            ip = PrintUtils.printable(ip);
+            model = PrintUtils.printable(model);
+            serialNumber = PrintUtils.printable(serialNumber);
+            manu = PrintUtils.printable(manu);
+            udn = PrintUtils.printable(udn);
             if (!udns.contains(udn)) {
                 results.add(new Result(ip, model, serialNumber, manu, udn));
                 if (!hasToSort(sortBy)) {

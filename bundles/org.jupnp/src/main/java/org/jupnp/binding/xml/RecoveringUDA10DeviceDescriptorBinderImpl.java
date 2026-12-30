@@ -18,9 +18,11 @@ package org.jupnp.binding.xml;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.ValidationException;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.util.Exceptions;
 import org.jupnp.util.SpecificationViolationReporter;
 import org.jupnp.xml.ParserException;
 import org.slf4j.Logger;
@@ -63,7 +65,7 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
                 return device;
 
             } catch (DescriptorBindingException e) {
-                logger.warn("Regular parsing failed", e);
+                logWarning("Regular parsing failed", e);
                 originalException = e;
             } catch (IllegalArgumentException e) {
                 handleInvalidDescriptor(descriptorXml, new DescriptorBindingException(e.getMessage()));
@@ -78,7 +80,7 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
                     device = super.describe(undescribedDevice, fixedXml);
                     return device;
                 } catch (DescriptorBindingException e) {
-                    logger.warn("Removing leading garbage didn't work", e);
+                    logWarning("Removing leading garbage didn't work", e);
                 }
             }
 
@@ -88,7 +90,7 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
                     device = super.describe(undescribedDevice, fixedXml);
                     return device;
                 } catch (DescriptorBindingException e) {
-                    logger.warn("Removing trailing garbage didn't work", e);
+                    logWarning("Removing trailing garbage didn't work", e);
                 }
             }
 
@@ -102,7 +104,7 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
                         device = super.describe(undescribedDevice, fixedXml);
                         return device;
                     } catch (DescriptorBindingException e) {
-                        logger.warn("Fixing namespace prefix didn't work", e);
+                        logWarning("Fixing namespace prefix didn't work", e);
                         lastException = e;
                     }
                 } else {
@@ -119,6 +121,12 @@ public class RecoveringUDA10DeviceDescriptorBinderImpl extends UDA10DeviceDescri
             }
         }
         throw new IllegalStateException("No device produced, did you swallow exceptions in your subclass?");
+    }
+
+    // The exception and its causes quote the descriptor in their messages: warn with the root cause on a single line
+    private void logWarning(String message, DescriptorBindingException e) {
+        logger.warn("{}: {}", message, ModelUtil.toLogString(Exceptions.unwrap(e)));
+        logger.debug(message, e);
     }
 
     private String fixGarbageLeadingChars(String descriptorXml) {

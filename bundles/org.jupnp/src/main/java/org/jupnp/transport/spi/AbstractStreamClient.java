@@ -25,6 +25,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.util.Exceptions;
@@ -139,7 +140,7 @@ public abstract class AbstractStreamClient<C extends StreamClientConfiguration, 
                     logger.warn(message, Exceptions.unwrap(cause));
                 } else {
                     // compact logging
-                    logger.warn("{} ({})", message, Exceptions.unwrap(cause).getMessage());
+                    logger.warn("{} ({})", message, ModelUtil.toLogString(Exceptions.unwrap(cause).getMessage()));
                 }
             }
 

@@ -21,6 +21,7 @@ import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 
 import org.jupnp.http.RequestInfo;
+import org.jupnp.model.ModelUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -150,7 +151,8 @@ public class ServletRequestInfo {
     }
 
     public static void dumpRequestString(long timestamp, HttpServletRequest request) {
-        LoggerFactory.getLogger(ServletRequestInfo.class).info(getRequestInfoString(timestamp, request));
+        LoggerFactory.getLogger(ServletRequestInfo.class)
+                .info(ModelUtil.toLogString(getRequestInfoString(timestamp, request)));
     }
 
     public static void dumpRequestHeaders(long timestamp, String text, HttpServletRequest request) {
@@ -161,7 +163,8 @@ public class ServletRequestInfo {
         if (headers != null) {
             while (headers.hasMoreElements()) {
                 String headerName = headers.nextElement();
-                logger.info("{}: {}", headerName, request.getHeader(headerName));
+                logger.info("{}: {}", ModelUtil.toLogString(headerName),
+                        ModelUtil.toLogString(request.getHeader(headerName)));
             }
         }
         logger.info("----------------------------------------");

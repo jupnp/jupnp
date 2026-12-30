@@ -52,6 +52,7 @@ import org.jupnp.model.types.UDN;
 import org.jupnp.registry.RegistrationException;
 import org.jupnp.transport.Router;
 import org.jupnp.transport.RouterException;
+import org.jupnp.util.Exceptions;
 import org.jupnp.util.URIUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -167,7 +168,9 @@ public class RetrieveRemoteDescriptors implements Runnable {
         } catch (RouterException | RuntimeException | StackOverflowError | OutOfMemoryError e) {
             // The remote device chooses what is retrieved and parsed. An unchecked exception must not leave this task
             // either, it ends the thread of the executor, and on Android the application with it.
-            logger.warn("Descriptor retrieval failed: {}", deviceURL, e);
+            logger.warn("Descriptor retrieval failed: {}: {}", ModelUtil.toLogString(deviceURL),
+                    ModelUtil.toLogString(Exceptions.unwrap(e)));
+            logger.debug("Descriptor retrieval failed", e);
         } finally {
             activeRetrievals.remove(location);
         }
@@ -214,19 +217,22 @@ public class RetrieveRemoteDescriptors implements Runnable {
         } catch (IllegalArgumentException e) {
             // UpnpRequest constructor can throw IllegalArgumentException on invalid URI
             // IllegalArgumentException can also be thrown by Apache HttpClient on blank URI in send()
-            logger.warn("Device descriptor retrieval failed: {}, possibly invalid URL",
-                    rd.getIdentity().getDescriptorURL(), e);
+            logger.warn("Device descriptor retrieval failed: {}, possibly invalid URL: {}",
+                    ModelUtil.toLogString(rd.getIdentity().getDescriptorURL()), ModelUtil.toLogString(e));
+            logger.debug("Device descriptor retrieval failed", e);
             return;
         }
 
         if (deviceDescMsg == null) {
-            logger.warn("Device descriptor retrieval failed, no response: {}", rd.getIdentity().getDescriptorURL());
+            logger.warn("Device descriptor retrieval failed, no response: {}",
+                    ModelUtil.toLogString(rd.getIdentity().getDescriptorURL()));
             return;
         }
 
         if (deviceDescMsg.getOperation().isFailed()) {
-            logger.warn("Device descriptor retrieval failed: {}, {}", rd.getIdentity().getDescriptorURL(),
-                    deviceDescMsg.getOperation().getResponseDetails());
+            logger.warn("Device descriptor retrieval failed: {}, {}",
+                    ModelUtil.toLogString(rd.getIdentity().getDescriptorURL()),
+                    ModelUtil.toLogString(deviceDescMsg.getOperation().getResponseDetails()));
             return;
         }
 
@@ -238,7 +244,8 @@ public class RetrieveRemoteDescriptors implements Runnable {
 
         String descriptorContent = deviceDescMsg.getBodyString();
         if (descriptorContent == null || descriptorContent.isEmpty()) {
-            logger.warn("Received empty device descriptor: {}", rd.getIdentity().getDescriptorURL());
+            logger.warn("Received empty device descriptor: {}",
+                    ModelUtil.toLogString(rd.getIdentity().getDescriptorURL()));
             return;
         }
 
@@ -255,7 +262,7 @@ public class RetrieveRemoteDescriptors implements Runnable {
             UpnpServiceConfiguration config = getUpnpService().getConfiguration();
             if (config == null) {
                 logger.warn("Configuration not available, cannot parse device descriptor: {}",
-                        rd.getIdentity().getDescriptorURL());
+                        ModelUtil.toLogString(rd.getIdentity().getDescriptorURL()));
                 return;
             }
 
@@ -294,9 +301,9 @@ public class RetrieveRemoteDescriptors implements Runnable {
             // Avoid error log spam each time device is discovered, errors are logged once per device.
             if (!errorsAlreadyLogged.contains(rd.getIdentity().getUdn())) {
                 errorsAlreadyLogged.add(rd.getIdentity().getUdn());
-                logger.warn("Could not validate device model: {}", rd);
+                logger.warn("Could not validate device model: {}", ModelUtil.toLogString(rd));
                 for (ValidationError validationError : e.getErrors()) {
-                    logger.warn(validationError.toString());
+                    logger.warn("{}", ModelUtil.toLogString(validationError));
                 }
                 if (describedDevice != null && notifiedStart) {
                     getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice, e);
@@ -304,20 +311,28 @@ public class RetrieveRemoteDescriptors implements Runnable {
             }
 
         } catch (DescriptorBindingException e) {
-            logger.warn("Could not hydrate device or its services from descriptor: {}", rd, e);
+            // The exception and its causes quote the descriptor in their messages: warn with the root cause on a single
+            // line
+            logger.warn("Could not hydrate device or its services from descriptor: {}: {}", ModelUtil.toLogString(rd),
+                    ModelUtil.toLogString(Exceptions.unwrap(e)));
+            logger.debug("Could not hydrate device or its services from descriptor", e);
             if (describedDevice != null && notifiedStart) {
                 getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice, e);
             }
 
         } catch (RegistrationException e) {
-            logger.warn("Adding hydrated device to registry failed: {}", rd, e);
+            logger.warn("Adding hydrated device to registry failed: {}: {}", ModelUtil.toLogString(rd),
+                    ModelUtil.toLogString(e));
+            logger.debug("Adding hydrated device to registry failed", e);
             if (describedDevice != null && notifiedStart) {
                 getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice, e);
             }
 
         } catch (RuntimeException e) {
-            logger.warn("Processing the descriptors of the device failed: {}",
-                    ModelUtil.toDiagnosticString(rd.getIdentity().getDescriptorURL()), e);
+            logger.warn("Processing the descriptors of the device failed: {}: {}",
+                    ModelUtil.toLogString(rd.getIdentity().getDescriptorURL()),
+                    ModelUtil.toLogString(Exceptions.unwrap(e)));
+            logger.debug("Processing the descriptors of the device failed", e);
             if (describedDevice != null && notifiedStart) {
                 getUpnpService().getRegistry().notifyDiscoveryFailure(describedDevice, e);
             }
@@ -557,14 +572,15 @@ public class RetrieveRemoteDescriptors implements Runnable {
             descriptorURL = service.getDevice().normalizeServiceURI(service.getDescriptorURI());
         } catch (IllegalArgumentException e) {
             // Not a warning, the device is asked again and again if a service has no descriptor
-            logger.debug("Could not normalize service descriptor URL: {}, {}", service.getDescriptorURI(),
-                    e.getMessage());
+            logger.debug("Could not normalize service descriptor URL: {}, {}",
+                    ModelUtil.toLogString(service.getDescriptorURI()), ModelUtil.toLogString(e.getMessage()));
             return null;
         }
 
         UpnpServiceConfiguration config = getUpnpService().getConfiguration();
         if (config == null) {
-            logger.warn("Configuration not available, cannot retrieve service descriptor: {}", descriptorURL);
+            logger.warn("Configuration not available, cannot retrieve service descriptor: {}",
+                    ModelUtil.toLogString(descriptorURL));
             return null;
         }
 
@@ -593,8 +609,8 @@ public class RetrieveRemoteDescriptors implements Runnable {
         }
 
         if (serviceDescMsg.getOperation().isFailed()) {
-            logger.warn("Service descriptor retrieval failed: {}, {}", descriptorURL,
-                    serviceDescMsg.getOperation().getResponseDetails());
+            logger.warn("Service descriptor retrieval failed: {}, {}", ModelUtil.toLogString(descriptorURL),
+                    ModelUtil.toLogString(serviceDescMsg.getOperation().getResponseDetails()));
             return null;
         }
 
@@ -607,7 +623,7 @@ public class RetrieveRemoteDescriptors implements Runnable {
 
         String descriptorContent = serviceDescMsg.getBodyString();
         if (descriptorContent == null || descriptorContent.isEmpty()) {
-            logger.warn("Received empty service descriptor: {}", descriptorURL);
+            logger.warn("Received empty service descriptor: {}", ModelUtil.toLogString(descriptorURL));
             return null;
         }
 

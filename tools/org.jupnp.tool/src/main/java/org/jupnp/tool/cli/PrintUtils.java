@@ -17,6 +17,7 @@ package org.jupnp.tool.cli;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * @author Jochen Hiller - Initial contribution
@@ -25,10 +26,27 @@ public class PrintUtils {
 
     private static final char[] BYTEARRAY_OF_SPACES = new char[128];
     private static final String STRING_OF_SPACES;
+    private static final Pattern CONTROL_CHARACTERS = Pattern.compile("\\p{Cc}");
 
     static {
         Arrays.fill(BYTEARRAY_OF_SPACES, ' ');
         STRING_OF_SPACES = String.valueOf(BYTEARRAY_OF_SPACES);
+    }
+
+    /**
+     * Replaces the control characters of a text (C0 including TAB, CR and LF, DEL and C1) by a question mark.
+     * <p>
+     * Text which has been received from a remote device must not be printed as is: it could contain escape sequences
+     * which are interpreted by the terminal, or line breaks which forge additional lines of output.
+     *
+     * @param s the text to print, may be <code>null</code>
+     * @return the text without control characters, having the same length as the given text
+     */
+    public static String printable(String s) {
+        if (s == null) {
+            return null;
+        }
+        return CONTROL_CHARACTERS.matcher(s).replaceAll("?");
     }
 
     public static String printTable(List<String[]> table, int spaceBetweenColumns) {

@@ -27,6 +27,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.meta.Device;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -281,7 +282,7 @@ class ListenerNotifications<D extends Device<?, ?, ?>> {
             callback.accept(state.listener, device);
         } catch (RuntimeException e) {
             logger.warn("Registry listener {} failed on notification about {}", state.listener.getClass().getName(),
-                    device.getIdentity().getUdn(), e);
+                    ModelUtil.toLogString(device.getIdentity().getUdn()), e);
         }
     }
 

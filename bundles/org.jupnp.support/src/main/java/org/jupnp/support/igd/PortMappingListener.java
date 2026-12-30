@@ -30,6 +30,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.jupnp.controlpoint.ControlPoint;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.action.ActionInvocation;
 import org.jupnp.model.message.UpnpResponse;
 import org.jupnp.model.meta.Device;
@@ -447,6 +448,7 @@ public class PortMappingListener extends DefaultRegistryListener {
     }
 
     protected void handleFailureMessage(String s) {
-        logger.warn(s);
+        // The reason is the error description the gateway sent
+        logger.warn("{}", ModelUtil.toLogString(s));
     }
 }

@@ -21,11 +21,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.meta.ActionArgument;
 import org.jupnp.model.meta.LocalService;
 import org.jupnp.model.profile.RemoteClientInfo;
 import org.jupnp.model.state.StateVariableAccessor;
 import org.jupnp.model.types.ErrorCode;
+import org.jupnp.util.Exceptions;
 import org.jupnp.util.Reflections;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -164,9 +166,11 @@ public class MethodActionExecutor extends AbstractActionExecutor {
                     Object o = ctor.newInstance(inputCallValueString);
                     values.add(i++, o);
                 } catch (Exception e) {
+                    // The exception and its causes quote the value of the argument in their messages
                     logger.warn(
-                            "Error preparing action method call: {}. Can't convert input argument string to desired type of '{}'",
-                            method, argument.getName(), e);
+                            "Error preparing action method call: {}. Can't convert input argument string to desired type of '{}': {}",
+                            method, argument.getName(), ModelUtil.toLogString(Exceptions.unwrap(e)));
+                    logger.trace("Error preparing action method call", e);
                     throw new ActionException(ErrorCode.ARGUMENT_VALUE_INVALID,
                             "Can't convert input argument string to desired type of '" + argument.getName() + "': "
                                     + e);

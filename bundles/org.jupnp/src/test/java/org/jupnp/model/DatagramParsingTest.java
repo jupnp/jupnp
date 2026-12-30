@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.net.DatagramPacket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.DefaultUpnpServiceConfiguration;
@@ -30,14 +33,17 @@ import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.discovery.IncomingNotificationRequest;
 import org.jupnp.model.message.discovery.OutgoingNotificationRequestRootDevice;
+import org.jupnp.model.message.discovery.OutgoingSearchRequest;
 import org.jupnp.model.message.header.EXTHeader;
 import org.jupnp.model.message.header.HostHeader;
 import org.jupnp.model.message.header.InterfaceMacHeader;
 import org.jupnp.model.message.header.MaxAgeHeader;
 import org.jupnp.model.message.header.ServerHeader;
+import org.jupnp.model.message.header.UDNHeader;
 import org.jupnp.model.message.header.USNRootDeviceHeader;
 import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.model.types.NotificationSubtype;
+import org.jupnp.model.types.UDN;
 import org.jupnp.transport.impl.NetworkAddressFactoryImpl;
 import org.jupnp.transport.spi.DatagramProcessor;
 import org.jupnp.util.io.HexBin;
@@ -141,6 +147,27 @@ class DatagramParsingTest {
         assertEquals(msg.getHeaders().getFirstHeader(UpnpHeader.Type.USN).getString(),
                 readMsg.getHeaders().getFirstHeader(UpnpHeader.Type.USN).getString());
         assertNotNull(readMsg.getHeaders().getFirstHeader(UpnpHeader.Type.EXT));
+    }
+
+    @Test
+    void lineBreaksInHeaderValuesDoNotStartNewHeaders() throws Exception {
+        // E.g. the UDN of a remote device, as read from its descriptor
+        UDN remoteUDN = new UDN("guest\r\nMX: 120\r\nST: ssdp:all\nX-Injected: true\rX-Other: true\r\n\r\nbody");
+
+        DatagramProcessor processor = new DefaultUpnpServiceConfiguration().getDatagramProcessor();
+
+        DatagramPacket packet = processor.write(new OutgoingSearchRequest(new UDNHeader(remoteUDN), 3));
+
+        String data = new String(packet.getData(), StandardCharsets.US_ASCII);
+        assertTrue(data.endsWith("\r\n\r\n"));
+        assertEquals(data.length() - 4, data.indexOf("\r\n\r\n"));
+        assertEquals(5, data.split("\r\n|\r|\n").length); // Request line and four headers
+
+        UpnpMessage readMsg = processor.read(InetAddress.getByName("127.0.0.1"), packet);
+
+        assertEquals(Set.of("Man", "Mx", "St", "Host"), readMsg.getHeaders().keySet());
+        assertEquals(List.of("3"), readMsg.getHeaders().get("MX"));
+        assertEquals(1, readMsg.getHeaders().get("ST").size());
     }
 
     @Test

@@ -185,7 +185,7 @@ public class DIDLParser extends SAXParser {
         String bounded = field.length() <= MAX_LOGGED_FIELD_LENGTH ? field
                 : field.substring(0, MAX_LOGGED_FIELD_LENGTH) + "...";
         // No control characters and Unicode line separators, the field must not start a new line in the log
-        return bounded.replaceAll("[\\p{Cntrl}\u0085\u2028\u2029]", " ");
+        return bounded.replaceAll("[\\p{Cc}\u2028\u2029]", " ");
     }
 
     protected RootHandler createRootHandler(DIDLContent instance, SAXParser parser) {
@@ -456,7 +456,7 @@ public class DIDLParser extends SAXParser {
 
         String title = container.getTitle();
         if (title == null) {
-            logger.warn("Missing 'dc:title' element for container: {}", container.getId());
+            logger.warn("Missing 'dc:title' element for container: {}", logField(container.getId()));
             title = UNKNOWN_TITLE;
         }
 
@@ -533,7 +533,7 @@ public class DIDLParser extends SAXParser {
 
         String title = item.getTitle();
         if (title == null) {
-            logger.warn("Missing 'dc:title' element for item: {}", item.getId());
+            logger.warn("Missing 'dc:title' element for item: {}", logField(item.getId()));
             title = UNKNOWN_TITLE;
         }
 
@@ -658,7 +658,7 @@ public class DIDLParser extends SAXParser {
 
         } else {
             logger.warn("Unknown desc metadata content, please override populateDescMetadata(): {}",
-                    descMeta.getMetadata());
+                    logField(String.valueOf(descMeta.getMetadata())));
         }
     }
 

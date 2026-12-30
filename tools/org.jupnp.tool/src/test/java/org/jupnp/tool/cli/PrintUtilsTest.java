@@ -51,6 +51,22 @@ class PrintUtilsTest {
         c(s, "192.168.2.5    Sonos PLAY:3               -               ");
     }
 
+    @Test
+    void testPrintableReplacesControlCharacters() {
+        // C0 (ESC, BEL), CR, LF, TAB, DEL and C1 (CSI)
+        assertEquals("Light?]0;title?", PrintUtils.printable("Light\u001b]0;title\u0007"));
+        assertEquals("1?192.168.2.9??", PrintUtils.printable("1\r192.168.2.9\n\t"));
+        assertEquals("??2J", PrintUtils.printable("\u007f\u009b2J"));
+    }
+
+    @Test
+    void testPrintableKeepsOtherText() {
+        assertNull(PrintUtils.printable(null));
+        assertEquals("", PrintUtils.printable(""));
+        assertEquals("FRITZ!Box 7490 (UI)", PrintUtils.printable("FRITZ!Box 7490 (UI)"));
+        assertEquals("K\u00fcche \u5ba2\u5385", PrintUtils.printable("K\u00fcche \u5ba2\u5385"));
+    }
+
     private void c(String s, String mustContain) {
         assertTrue(s.contains(mustContain));
     }

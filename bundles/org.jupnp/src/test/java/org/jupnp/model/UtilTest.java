@@ -357,4 +357,15 @@ class UtilTest {
             assertNull(URIUtil.parseIPLiteral(notALiteral), notALiteral);
         }
     }
+
+    @Test
+    void logStringsAreOnSingleLine() {
+        assertEquals("a??b?c?d?e?f", ModelUtil.toLogString("a\r\nb\u001bc\u0085d\u009be\u2028f"));
+        assertEquals("a??b?c?d?e?f", ModelUtil.toDiagnosticString("a\r\nb\u001bc\u0085d\u009be\u2028f"));
+        assertEquals("null", ModelUtil.toLogString(null));
+        assertEquals("K\u00fcche", ModelUtil.toLogString("K\u00fcche"));
+        assertEquals("a".repeat(1024), ModelUtil.toLogString("a".repeat(1024)));
+        assertEquals("a".repeat(1024) + "\u2026", ModelUtil.toLogString("a".repeat(1025)));
+        assertEquals("a".repeat(80) + "\u2026", ModelUtil.toDiagnosticString("a".repeat(1025)));
+    }
 }

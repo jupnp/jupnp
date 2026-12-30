@@ -24,6 +24,7 @@ import java.util.List;
 
 import org.jupnp.UpnpService;
 import org.jupnp.UpnpServiceConfiguration;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.Namespace;
 import org.jupnp.model.NetworkAddress;
 import org.jupnp.model.action.ActionInvocation;
@@ -190,7 +191,8 @@ public class ProtocolFactoryImpl implements ProtocolFactory {
             // TODO: UPNP VIOLATION: Yamaha does the same
             // /dev/9ab0c000-f668-11de-9976-00a0de870fd4/svc/upnp-org/RenderingControl/event/cb><http://10.189.150.197:42082/dev/9ab0c000-f668-11de-9976-00a0de870fd4/svc/upnp-org/RenderingControl/event/cb
             if (message.getUri().getPath().contains(Namespace.EVENTS + Namespace.CALLBACK_FILE)) {
-                logger.warn("Fixing trailing garbage in event message path: {}", message.getUri().getPath());
+                logger.warn("Fixing trailing garbage in event message path: {}",
+                        ModelUtil.toLogString(message.getUri().getPath()));
                 String invalid = message.getUri().toString();
                 message.setUri(URI.create(invalid.substring(0,
                         invalid.indexOf(Namespace.CALLBACK_FILE) + Namespace.CALLBACK_FILE.length())));

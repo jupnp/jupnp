@@ -33,6 +33,7 @@ import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
 import org.eclipse.jetty.util.Callback;
+import org.jupnp.model.ModelUtil;
 import org.jupnp.model.message.Connection;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
@@ -147,11 +148,12 @@ public class Jetty12UpnpStream extends UpnpStream {
             requestMessage = new StreamRequestMessage(UpnpRequest.Method.getByHttpName(requestMethod),
                     URI.create(requestURI));
         } catch (IllegalArgumentException e) {
-            throw new RuntimeException("Invalid request URI: " + requestURI, e);
+            // Without the cause: its message contains the received text, which must not add lines to the log
+            throw new RuntimeException("Invalid request URI: " + ModelUtil.toLogString(e.getMessage()));
         }
 
         if (requestMessage.getOperation().getMethod().equals(UpnpRequest.Method.UNKNOWN)) {
-            throw new RuntimeException("Method not supported: " + requestMethod);
+            throw new RuntimeException("Method not supported: " + ModelUtil.toLogString(requestMethod));
         }
 
         // Connection wrapper
