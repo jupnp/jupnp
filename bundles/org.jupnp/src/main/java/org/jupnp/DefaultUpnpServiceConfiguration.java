@@ -183,6 +183,11 @@ public class DefaultUpnpServiceConfiguration implements UpnpServiceConfiguration
     /**
      * The transport implementation is discovered lazily so that a configuration can be instantiated (e.g. for
      * tests with mocked transport) without a transport implementation on the class path.
+     * <p>
+     * Each configuration, and thus each UPnP stack, discovers an instance of its own: the HTTP server of a
+     * transport configuration hands all requests to a single {@link org.jupnp.transport.Router}, so it must not be
+     * shared with another stack of the process.
+     * </p>
      *
      * @return the discovered {@link TransportConfiguration}
      */

@@ -126,6 +126,23 @@ public class RealSharedServerActivationTest {
         // nevertheless unreachable over actual HTTP -- see JakartaWhiteboardServletContainerAdapter's class
         // Javadoc for that failure mode, which is exactly what this test needs to catch.
         waitForAssert(() -> assertUpnpCallbackServletReachableOverHttp(activeStreamServers.get(0), upnpService));
+
+        // Pax Web itself listens on every address of the host, but jUPnP never selects the loopback address:
+        // like jetty12's standalone stream server, which is only bound to the selected addresses, the shared
+        // server must not pass requests received on any other address to jUPnP's Router.
+        assertUpnpCallbackServletNotServedOnLoopback(activeStreamServers.get(0).getPort(), upnpService);
+    }
+
+    private void assertUpnpCallbackServletNotServedOnLoopback(int port, UpnpService upnpService) throws Exception {
+        String basePath = upnpService.getConfiguration().getNamespace().getBasePath().getPath();
+        URI probeUri = URI.create("http://127.0.0.1:" + port + basePath + "/reachability-probe");
+
+        // The same probe as in assertUpnpCallbackServletReachableOverHttp(): 501 would be jUPnP's own answer
+        HttpRequest request = HttpRequest.newBuilder(probeUri).method("NOTIFY", HttpRequest.BodyPublishers.noBody())
+                .build();
+        HttpResponse<Void> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+        assertEquals(404, response.statusCode(), "Expected " + probeUri + ", an address jUPnP didn't select, to be "
+                + "refused by JakartaWhiteboardServletContainerAdapter's ServletContextHelper");
     }
 
     private void assertUpnpCallbackServletReachableOverHttp(NetworkAddress streamServer, UpnpService upnpService) {

@@ -55,6 +55,12 @@ import android.os.Build;
  */
 public class AndroidUpnpServiceConfiguration extends DefaultUpnpServiceConfiguration {
 
+    // One Jetty server per configuration (and thus per UPnP stack), not the process-wide
+    // Jetty9ServletContainer.INSTANCE: a container hands the requests of all its connectors to the first servlet
+    // registered, so with a shared container the requests received on the addresses of a second stack would be
+    // answered from the registry of the first.
+    private final Jetty9ServletContainer servletContainer = new Jetty9ServletContainer();
+
     public AndroidUpnpServiceConfiguration() {
         this(0, 0); // Ephemeral port
     }
@@ -96,8 +102,8 @@ public class AndroidUpnpServiceConfiguration extends DefaultUpnpServiceConfigura
 
     @Override
     public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
-        // Use Jetty, start/stop a new shared instance of Jetty9ServletContainer
-        return new ServletStreamServerImpl(new ServletStreamServerConfigurationImpl(Jetty9ServletContainer.INSTANCE,
+        // Use Jetty, start/stop the Jetty9ServletContainer of this configuration, shared by all its stream servers
+        return new ServletStreamServerImpl(new ServletStreamServerConfigurationImpl(servletContainer,
                 networkAddressFactory.getStreamListenPort()));
     }
 

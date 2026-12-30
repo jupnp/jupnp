@@ -38,12 +38,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A singleton wrapper of a <code>org.eclipse.jetty.server.Server</code>, built on the Jetty 12.x core API (no
+ * A wrapper of a <code>org.eclipse.jetty.server.Server</code>, built on the Jetty 12.x core API (no
  * servlets required).
  * <p>
  * Mirrors <code>org.jupnp.transport.jetty9.Jetty9ServletContainer</code>'s pattern: one shared
  * {@link Server}/thread pool with one {@link ServerConnector} added per bind address, instead of a separate
  * Jetty server and thread pool per address. Only one context/handler is registered, to handle UPnP requests.
+ * </p>
+ * <p>
+ * A container serves exactly one UPnP stack at a time: the handler passes the requests of all connectors to the
+ * {@link Router} of the first connector, and {@link #stopIfRunning()} stops all of them. The shared
+ * {@link #INSTANCE} is therefore only suitable if a process never runs two stacks at once; otherwise give each
+ * stack its own instance.
  * </p>
  *
  * @author Holger Friedrich - initial contribution
@@ -52,12 +58,15 @@ public class Jetty12ServerContainer {
 
     private final Logger logger = LoggerFactory.getLogger(Jetty12ServerContainer.class);
 
-    // Singleton
+    // Shared instance, for processes with a single UPnP stack
     public static final Jetty12ServerContainer INSTANCE = new Jetty12ServerContainer();
 
     protected Server server;
 
-    private Jetty12ServerContainer() {
+    /**
+     * Creates a container with its own Jetty server, independent of the shared {@link #INSTANCE}.
+     */
+    public Jetty12ServerContainer() {
         resetServer();
     }
 
@@ -65,10 +74,16 @@ public class Jetty12ServerContainer {
      * Opens and adds a connector for the given bind address, registering the shared UPnP handler on first use.
      *
      * @return the local port the connector was bound to
+     * @throws IllegalStateException if this container already serves the router of another UPnP stack
      */
     public synchronized int addConnector(String host, int port, Router router) throws Exception {
-        if (server.getHandler() == null) {
+        if (server.getConnectors().length == 0) {
+            // Nothing is served yet. Also replaces a handler left behind by a router whose first connector
+            // could not be opened.
             server.setHandler(new UpnpHandler(router));
+        } else if (server.getHandler() instanceof UpnpHandler upnpHandler && upnpHandler.router != router) {
+            // The requests on this connector would be answered by the other stack, from its registry
+            throw new IllegalStateException("Container already serves another UPnP stack, use one container per stack");
         }
 
         ServerConnector connector = new ServerConnector(server);

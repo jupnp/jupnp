@@ -16,12 +16,18 @@
 package org.jupnp.transport.javax.httpservice;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.Dictionary;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
 import javax.servlet.Servlet;
 import javax.servlet.ServletException;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 
 import org.jupnp.transport.javax.servlet.ServletContainerAdapter;
 import org.jupnp.transport.javax.servlet.async.AsyncServlet;
@@ -35,6 +41,13 @@ import org.slf4j.LoggerFactory;
  * This is a servlet container adapter for an OSGi http service.
  * An instance is bound to one {@link HttpService}; when the http service is replaced (e.g. the http runtime is
  * restarted), a new adapter has to be created for the new service.
+ * <p>
+ * The http service is already listening, usually on every address of the host, so {@link #addConnector} can't bind
+ * anything. Since the addresses the router selected are all that limits who can reach the unauthenticated callback
+ * servlet, its {@link org.osgi.service.http.HttpContext} instead refuses requests that were received on any other
+ * local address (e.g. an IPv6 address, or an interface excluded in the configuration) -- a stream server with its
+ * own connectors wouldn't even have accepted the connection.
+ * </p>
  *
  * @author Kai Kreuzer
  * @author Ivan Iliev - No longer a singleton
@@ -47,6 +60,15 @@ public class HttpServiceServletContainerAdapter implements ServletContainerAdapt
 
     private final HttpService httpService;
     private final BundleContext context;
+    /**
+     * The local addresses the callback servlet is served on, see {@link #addConnector} and
+     * {@link #isConnectorAddress}.
+     */
+    private final Set<InetAddress> connectorAddresses = ConcurrentHashMap.newKeySet();
+    /**
+     * Whether the callback servlet is served on every local address, see {@link #addConnector}.
+     */
+    private volatile boolean anyConnectorAddress;
     private String contextPath;
 
     HttpServiceServletContainerAdapter(HttpService httpService, BundleContext context) {
@@ -58,6 +80,12 @@ public class HttpServiceServletContainerAdapter implements ServletContainerAdapt
     public void setExecutorService(ExecutorService executorService) {
     }
 
+    /**
+     * Nothing can be bound on the http service, so {@code host} is remembered as a local address the callback servlet
+     * is served on instead, see {@link #isConnectorAddress}. With an explicit {@code port} (a configured proxy port or
+     * callback URI) requests reach the http service through whatever the operator put in front of it, possibly on
+     * another local address such as loopback, so the local address is not restricted then.
+     */
     @Override
     public int addConnector(String host, int port) throws IOException {
         if (port == -1) {
@@ -65,8 +93,32 @@ public class HttpServiceServletContainerAdapter implements ServletContainerAdapt
                 port = Integer.parseInt(context.getProperty("org.osgi.service.http.port"));
             } catch (NumberFormatException e) {
             }
+            InetAddress address = InetAddress.getByName(host);
+            if (address.isAnyLocalAddress()) {
+                anyConnectorAddress = true;
+            } else {
+                connectorAddresses.add(address);
+            }
+        } else {
+            anyConnectorAddress = true;
         }
         return port;
+    }
+
+    /**
+     * @return whether {@code localAddress}, the local address a request was received on, is one a connector was added
+     *         for, see {@link #addConnector} -- a stream server with its own connectors wouldn't even have accepted a
+     *         connection on any other address
+     */
+    private boolean isConnectorAddress(String localAddress) {
+        if (anyConnectorAddress) {
+            return true;
+        }
+        try {
+            return connectorAddresses.contains(InetAddress.getByName(localAddress));
+        } catch (UnknownHostException e) {
+            return false;
+        }
     }
 
     @Override
@@ -78,7 +130,19 @@ public class HttpServiceServletContainerAdapter implements ServletContainerAdapt
                 if (servlet instanceof AsyncServlet) {
                     params.put("async-supported", "true");
                 }
-                httpService.registerServlet(contextPath, servlet, params, new DisableAuthenticationHttpContext());
+                httpService.registerServlet(contextPath, servlet, params, new DisableAuthenticationHttpContext() {
+                    @Override
+                    public boolean handleSecurity(HttpServletRequest request, HttpServletResponse response)
+                            throws IOException {
+                        if (!isConnectorAddress(request.getLocalAddr())) {
+                            logger.debug("Refusing request received on {}, not an address UPnP is served on",
+                                    request.getLocalAddr());
+                            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+                            return false;
+                        }
+                        return super.handleSecurity(request, response);
+                    }
+                });
                 this.contextPath = contextPath;
             } catch (ServletException | NamespaceException | IllegalStateException e) {
                 logger.error("Failed to register UPnP servlet!", e);
@@ -92,13 +156,15 @@ public class HttpServiceServletContainerAdapter implements ServletContainerAdapt
 
     @Override
     public synchronized void stopIfRunning() {
-        if (this.contextPath != null) {
-            try {
+        try {
+            if (this.contextPath != null) {
                 httpService.unregister(this.contextPath);
-            } finally {
-                // e.g. an already stopping http runtime might refuse the unregistration, don't try again
-                this.contextPath = null;
             }
+        } finally {
+            // e.g. an already stopping http runtime might refuse the unregistration, don't try again
+            this.contextPath = null;
+            connectorAddresses.clear();
+            anyConnectorAddress = false;
         }
     }
 }

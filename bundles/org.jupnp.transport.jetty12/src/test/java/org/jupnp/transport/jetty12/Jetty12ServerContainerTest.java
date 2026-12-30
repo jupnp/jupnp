@@ -18,9 +18,15 @@ package org.jupnp.transport.jetty12;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URL;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.jupnp.UpnpServiceConfiguration;
@@ -111,6 +117,66 @@ class Jetty12ServerContainerTest {
             assertEquals(port, rebound.getPort());
         } finally {
             rebound.stop();
+        }
+    }
+
+    /**
+     * The handler of a container passes all requests to one router. A connector for the router of another UPnP
+     * stack must be refused, its requests would be answered by the first stack.
+     */
+    @Test
+    void addConnectorRefusesTheRouterOfAnotherStack() throws Exception {
+        UpnpServiceConfiguration configuration = new MockUpnpServiceConfiguration(false, true);
+        MockRouter router = new MockRouter(configuration, new MockProtocolFactory());
+        MockRouter otherRouter = new MockRouter(configuration, new MockProtocolFactory());
+
+        Jetty12ServerContainer container = new Jetty12ServerContainer();
+        try {
+            container.addConnector("127.0.0.1", 0, router);
+            container.addConnector("127.0.0.1", 0, router);
+
+            assertThrows(IllegalStateException.class, () -> container.addConnector("127.0.0.1", 0, otherRouter));
+            assertEquals(2, container.server.getConnectors().length);
+        } finally {
+            container.stopIfRunning();
+        }
+    }
+
+    /**
+     * A router whose first connector could not be opened is not served by the container. It must not keep the
+     * container from serving the next router, e.g. the one of a restarted UPnP stack.
+     */
+    @Test
+    void addConnectorAcceptsAnotherRouterIfNoConnectorWasOpened() throws Exception {
+        UpnpServiceConfiguration configuration = new MockUpnpServiceConfiguration(false, true);
+        MockRouter router = new MockRouter(configuration, new MockProtocolFactory());
+        AtomicInteger received = new AtomicInteger();
+        MockRouter otherRouter = new MockRouter(configuration, new MockProtocolFactory()) {
+            @Override
+            public void received(UpnpStream stream) {
+                received.incrementAndGet();
+                stream.run();
+            }
+        };
+
+        Jetty12ServerContainer container = new Jetty12ServerContainer();
+        try {
+            try (ServerSocket occupied = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                assertThrows(IOException.class,
+                        () -> container.addConnector("127.0.0.1", occupied.getLocalPort(), router));
+            }
+            assertEquals(0, container.server.getConnectors().length);
+
+            int port = container.addConnector("127.0.0.1", 0, otherRouter);
+            container.startIfNotRunning();
+            HttpURLConnection connection = (HttpURLConnection) new URL("http", "127.0.0.1", port, "/").openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.getResponseCode();
+            connection.disconnect();
+            assertEquals(1, received.get());
+        } finally {
+            container.stopIfRunning();
         }
     }
 

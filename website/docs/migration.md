@@ -217,6 +217,9 @@ In jUPnP 4.x you have to install one transport bundle and the `HttpService` is o
 | Jakarta HTTP Whiteboard, for example Pax Web 11 | `org.jupnp.transport.jakarta.whiteboard` | `org.jupnp.transport.jakarta.servlet` | 17   |
 
 The configuration properties of the PID `org.jupnp` did not change.
+If a reverse proxy forwards requests to the HTTP server of the OSGi framework, set `httpProxyPort`.
+Without it, jUPnP only answers requests received on an address it uses itself, and not requests to `localhost`.
+A port in the `callbackURI` property has the same effect as `httpProxyPort`.
 
 ### Using DefaultUpnpServiceConfiguration in OSGi
 
@@ -269,6 +272,8 @@ In addition:
 - `org.jupnp.transport.impl.StreamClientConfigurationImpl` is a new class that does not depend on the transport.
   Use it with `TransportConfiguration.createStreamClient(...)`, which applies its timeouts and retry settings, or with the `Jetty12StreamClientImpl`.
   You only need the `Jetty9StreamClientConfigurationImpl` if you create a `Jetty9StreamClientImpl` yourself.
+- Create a separate `TransportConfiguration` for each UPnP stack that runs at the same time.
+  With the same `Jetty12TransportConfiguration`, the second stack starts without network: its router logs an error and stays disabled.
 
 ## Custom configurations and subclasses
 

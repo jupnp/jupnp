@@ -16,13 +16,17 @@
 package org.jupnp.transport.jakarta.whiteboard;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
 import org.jupnp.transport.jakarta.servlet.ServletContainerAdapter;
@@ -43,6 +47,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.Servlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * A servlet container adapter for the OSGi HTTP Whiteboard Service for Jakarta Servlet (OSGi Compendium R8,
@@ -77,6 +83,13 @@ import jakarta.servlet.Servlet;
  * both problems at once. The context applies no authentication (the same default behavior the shared default
  * context has) -- if a deployment needs its own authentication on the UPnP callback path, that would need to
  * be layered onto this context specifically.
+ * </p>
+ * <p>
+ * The shared HTTP server is already listening, usually on every address of the host, so {@link #addConnector}
+ * can't bind anything. Since the addresses the router selected are all that limits who can reach the
+ * unauthenticated callback servlet, the dedicated context instead refuses requests that were received on any
+ * other local address (e.g. an IPv6 address, or an interface excluded in the configuration) -- a stream server
+ * with its own connectors wouldn't even have accepted the connection.
  * </p>
  *
  * @author Holger Friedrich - jakarta.servlet/OSGi Whiteboard counterpart of HttpServiceServletContainerAdapter
@@ -114,6 +127,15 @@ public class JakartaWhiteboardServletContainerAdapter implements ServletContaine
     private static final String CONTEXT_NAME = "org.jupnp";
 
     private final BundleContext context;
+    /**
+     * The local addresses the callback servlet is served on, see {@link #addConnector} and
+     * {@link #isConnectorAddress}.
+     */
+    private final Set<InetAddress> connectorAddresses = ConcurrentHashMap.newKeySet();
+    /**
+     * Whether the callback servlet is served on every local address, see {@link #addConnector}.
+     */
+    private volatile boolean anyConnectorAddress;
     private ServiceRegistration<Servlet> registration;
     private ServiceRegistration<ServletContextHelper> contextRegistration;
     private Thread registrationCheck;
@@ -132,6 +154,12 @@ public class JakartaWhiteboardServletContainerAdapter implements ServletContaine
      * active while the runtime already advertises an {@code http://} endpoint, so the port is normally there.
      * Polling here would block the thread activating jUPnP, and during a bundle refresh that thread may be the
      * one that has to restart Pax Web before the endpoint can appear at all.
+     * <p>
+     * Nothing can be bound on the shared server, so {@code host} is remembered as a local address the callback
+     * servlet is served on instead, see {@link #isConnectorAddress}. With an explicit {@code port} (a configured
+     * proxy port or callback URI) requests reach the shared server through whatever the operator put in front of
+     * it, possibly on another local address such as loopback, so the local address is not restricted then.
+     * </p>
      *
      * @throws IOException if {@code port} is {@code -1} (bind to whatever the Whiteboard is actually
      *             listening on) and no usable endpoint can be read from {@link HttpServiceRuntime}, e.g. because
@@ -150,8 +178,32 @@ public class JakartaWhiteboardServletContainerAdapter implements ServletContaine
                         + "HTTP Whiteboard implementation (e.g. Pax Web) is running");
             }
             port = discovered;
+            InetAddress address = InetAddress.getByName(host);
+            if (address.isAnyLocalAddress()) {
+                anyConnectorAddress = true;
+            } else {
+                connectorAddresses.add(address);
+            }
+        } else {
+            anyConnectorAddress = true;
         }
         return port;
+    }
+
+    /**
+     * @return whether {@code localAddress}, the local address a request was received on, is one a connector was
+     *         added for, see {@link #addConnector} -- a stream server with its own connectors wouldn't even have
+     *         accepted a connection on any other address
+     */
+    private boolean isConnectorAddress(String localAddress) {
+        if (anyConnectorAddress) {
+            return true;
+        }
+        try {
+            return connectorAddresses.contains(InetAddress.getByName(localAddress));
+        } catch (UnknownHostException e) {
+            return false;
+        }
     }
 
     /**
@@ -257,14 +309,25 @@ public class JakartaWhiteboardServletContainerAdapter implements ServletContaine
      * Publishes the dedicated {@link ServletContextHelper} the callback servlet is registered against, at
      * {@code contextPath} itself rather than {@code "/"} -- see the class Javadoc for why sharing a context
      * path with other contexts isn't safe either, even with a uniquely-named context. The anonymous subclass
-     * inherits every method's documented default behavior (no authentication, resource lookups against this
-     * bundle), identical to what the default context itself does.
+     * refuses requests received on a local address no connector was added for, and otherwise inherits every
+     * method's documented default behavior (no authentication, resource lookups against this bundle), identical
+     * to what the default context itself does.
      */
     private void registerOwnServletContext(String contextPath) {
         Dictionary<String, Object> props = new Hashtable<>();
         props.put(HttpWhiteboardConstants.HTTP_WHITEBOARD_CONTEXT_NAME, CONTEXT_NAME);
         props.put(HttpWhiteboardConstants.HTTP_WHITEBOARD_CONTEXT_PATH, contextPath);
         contextRegistration = context.registerService(ServletContextHelper.class, new ServletContextHelper() {
+            @Override
+            public boolean handleSecurity(HttpServletRequest request, HttpServletResponse response) throws IOException {
+                if (!isConnectorAddress(request.getLocalAddr())) {
+                    logger.debug("Refusing request received on {}, not an address UPnP is served on",
+                            request.getLocalAddr());
+                    response.sendError(HttpServletResponse.SC_NOT_FOUND);
+                    return false;
+                }
+                return super.handleSecurity(request, response);
+            }
         }, props);
     }
 
@@ -462,7 +525,12 @@ public class JakartaWhiteboardServletContainerAdapter implements ServletContaine
             registrationCheck.interrupt();
             registrationCheck = null;
         }
-        unregisterServletAndContext();
+        try {
+            unregisterServletAndContext();
+        } finally {
+            connectorAddresses.clear();
+            anyConnectorAddress = false;
+        }
     }
 
     private void unregisterServletAndContext() {

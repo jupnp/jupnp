@@ -485,6 +485,10 @@ This is how you override the jUPnP network transport configuration:
 ...
 public class MyUpnpServiceConfiguration extends DefaultUpnpServiceConfiguration {
 
+    // One servlet container, and thus one Jetty server, for this UPnP stack
+    private final org.jupnp.transport.jetty9.Jetty9ServletContainer servletContainer =
+        new org.jupnp.transport.jetty9.Jetty9ServletContainer();
+
     @Override
     protected Namespace createNamespace() {
         return new Namespace("/upnp"); // This will be the servlet context path
@@ -503,7 +507,7 @@ public class MyUpnpServiceConfiguration extends DefaultUpnpServiceConfiguration 
     public StreamServer createStreamServer(NetworkAddressFactory networkAddressFactory) {
         return new org.jupnp.transport.javax.servlet.ServletStreamServerImpl(
             new org.jupnp.transport.javax.servlet.ServletStreamServerConfigurationImpl(
-                org.jupnp.transport.jetty9.Jetty9ServletContainer.INSTANCE,
+                servletContainer,
                 networkAddressFactory.getStreamListenPort()
             )
         );
@@ -516,7 +520,9 @@ The above configuration will use the Jetty client and the Jetty servlet containe
 Always use `getStreamClientExecutorService()` for the client.
 The `getSyncProtocolExecutorService()` has a limited number of threads, which can all be waiting for responses that the client can't process without a free thread.
 
-The `Jetty9ServletContainer.INSTANCE` adapter is managing a standalone singleton server, it is started and stopped when jUPnP starts and stops the UPnP stack.
+The `Jetty9ServletContainer` adapter is managing a standalone server, it is started and stopped when jUPnP starts and stops the UPnP stack.
+An adapter serves a single UPnP stack: all its connectors hand their requests to the stack that registered its servlet first.
+Do not share an adapter, such as the process-wide `Jetty9ServletContainer.INSTANCE`, between several `UpnpService` instances running at once.
 If you have to run jUPnP with an existing, external servlet container, provide a custom adapter.
 For containers that use the `jakarta.servlet` API, there are equivalent classes in the `org.jupnp:org.jupnp.transport.jakarta.servlet` artifact, which requires Java 17.
 
@@ -542,3 +548,8 @@ Install one of these bundles to use the HTTP server of the OSGi framework instea
 </dl>
 
 Install at most one of them.
+
+The HTTP server of the OSGi framework listens on its own addresses, usually on all addresses of the host.
+jUPnP only answers requests received on an address it uses itself, and responds with the status `404` to others, including requests to `localhost`.
+If a reverse proxy on another address forwards the requests, configure its port with the `httpProxyPort` property, requests are then accepted on all addresses.
+A port in the `callbackURI` property has the same effect.

@@ -32,13 +32,25 @@ import org.osgi.service.component.annotations.Component;
  * {@link org.jupnp.OSGiUpnpServiceConfiguration}'s mandatory reference to it defers activation until this
  * bundle has actually started, rather than racing ServiceLoader-based discovery against bundle start order.
  * </p>
+ * <p>
+ * Each instance has its own {@link Jetty9ServletContainer}, shared by all stream servers it creates: a container
+ * serves exactly one UPnP stack, so an instance must not be used for two stacks at once.
+ * {@link org.jupnp.DefaultUpnpServiceConfiguration} discovers an instance of its own.
+ * </p>
  *
  * @author Victor Toni - initial contribution
  */
 @Component(service = TransportConfiguration.class)
 public class Jetty9TransportConfiguration implements TransportConfiguration {
 
+    // Shared instance, for processes with a single UPnP stack
     public static final TransportConfiguration INSTANCE = new Jetty9TransportConfiguration();
+
+    // One Jetty server per transport configuration (and thus per UPnP stack), not the process-wide
+    // Jetty9ServletContainer.INSTANCE: a container hands the requests of all its connectors to the first servlet
+    // registered, so with a shared container the requests received on the addresses of a second stack would be
+    // answered from the registry of the first.
+    private final Jetty9ServletContainer servletContainer = new Jetty9ServletContainer();
 
     @Override
     public StreamClient createStreamClient(final ExecutorService executorService,
@@ -52,7 +64,6 @@ public class Jetty9TransportConfiguration implements TransportConfiguration {
 
     @Override
     public StreamServer createStreamServer(final int listenerPort) {
-        return new ServletStreamServerImpl(
-                new ServletStreamServerConfigurationImpl(Jetty9ServletContainer.INSTANCE, listenerPort));
+        return new ServletStreamServerImpl(new ServletStreamServerConfigurationImpl(servletContainer, listenerPort));
     }
 }

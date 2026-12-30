@@ -41,10 +41,25 @@ public class Jetty12StreamServerImpl implements StreamServer<Jetty12StreamServer
     private final Logger logger = LoggerFactory.getLogger(Jetty12StreamServerImpl.class);
 
     protected final Jetty12StreamServerConfigurationImpl configuration;
+    protected final Jetty12ServerContainer serverContainer;
     protected int localPort;
 
+    /**
+     * Uses the shared {@link Jetty12ServerContainer#INSTANCE}, which is only suitable if a process never runs two
+     * UPnP stacks at once.
+     */
     public Jetty12StreamServerImpl(Jetty12StreamServerConfigurationImpl configuration) {
+        this(configuration, Jetty12ServerContainer.INSTANCE);
+    }
+
+    /**
+     * @param serverContainer the container of the UPnP stack this stream server belongs to, shared by the stream
+     *            servers of all its bind addresses
+     */
+    public Jetty12StreamServerImpl(Jetty12StreamServerConfigurationImpl configuration,
+            Jetty12ServerContainer serverContainer) {
         this.configuration = configuration;
+        this.serverContainer = serverContainer;
     }
 
     @Override
@@ -56,8 +71,8 @@ public class Jetty12StreamServerImpl implements StreamServer<Jetty12StreamServer
     public synchronized void init(InetAddress bindAddress, Router router) throws InitializationException {
         try {
             logger.debug("Adding connector: {}:{}", bindAddress, getConfiguration().getListenPort());
-            localPort = Jetty12ServerContainer.INSTANCE.addConnector(bindAddress.getHostAddress(),
-                    getConfiguration().getListenPort(), router);
+            localPort = serverContainer.addConnector(bindAddress.getHostAddress(), getConfiguration().getListenPort(),
+                    router);
         } catch (Exception e) {
             throw new InitializationException("Could not initialize " + getClass().getSimpleName(), e);
         }
@@ -70,11 +85,11 @@ public class Jetty12StreamServerImpl implements StreamServer<Jetty12StreamServer
 
     @Override
     public synchronized void stop() {
-        Jetty12ServerContainer.INSTANCE.stopIfRunning();
+        serverContainer.stopIfRunning();
     }
 
     @Override
     public void run() {
-        Jetty12ServerContainer.INSTANCE.startIfNotRunning();
+        serverContainer.startIfNotRunning();
     }
 }

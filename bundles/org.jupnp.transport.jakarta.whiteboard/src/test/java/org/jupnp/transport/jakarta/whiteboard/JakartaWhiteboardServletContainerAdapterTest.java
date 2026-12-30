@@ -32,10 +32,13 @@ import org.junit.jupiter.api.Test;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
 import org.osgi.framework.ServiceRegistration;
+import org.osgi.service.servlet.context.ServletContextHelper;
 import org.osgi.service.servlet.runtime.HttpServiceRuntime;
 import org.osgi.service.servlet.runtime.HttpServiceRuntimeConstants;
 
 import jakarta.servlet.Servlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * No mocking framework is declared for this module (see the {@code org.jupnp.bom.test} BOM), so
@@ -114,6 +117,123 @@ class JakartaWhiteboardServletContainerAdapterTest {
         JakartaWhiteboardServletContainerAdapter adapter = new JakartaWhiteboardServletContainerAdapter(context);
 
         assertEquals(8080, adapter.addConnector("0.0.0.0", 8080));
+    }
+
+    @Test
+    void requestsReceivedOnOtherAddressesThanTheConnectorsAreRefused() throws Exception {
+        // The shared server listens on all addresses of the host, the router selected two of them
+        List<ServletContextHelper> helpers = new CopyOnWriteArrayList<>();
+        JakartaWhiteboardServletContainerAdapter adapter = new JakartaWhiteboardServletContainerAdapter(
+                fakeBundleContext(() -> new String[] { "http://0.0.0.0:8080/" }, helpers));
+
+        adapter.addConnector("192.0.2.1", -1);
+        adapter.registerServlet("/upnpcallback", proxy(Servlet.class, (p, m, a) -> null));
+        adapter.addConnector("192.0.2.129", -1);
+        try {
+            ServletContextHelper helper = helpers.get(0);
+            assertEquals(0, handleSecurity(helper, "192.0.2.1"));
+            assertEquals(0, handleSecurity(helper, "192.0.2.129"));
+            assertEquals(HttpServletResponse.SC_NOT_FOUND, handleSecurity(helper, "198.51.100.1"));
+            assertEquals(HttpServletResponse.SC_NOT_FOUND, handleSecurity(helper, "127.0.0.1"));
+            assertEquals(HttpServletResponse.SC_NOT_FOUND, handleSecurity(helper, "[2001:db8:0:0:0:0:0:1]"));
+            assertEquals(HttpServletResponse.SC_NOT_FOUND, handleSecurity(helper, "[unknown]"));
+        } finally {
+            adapter.stopIfRunning();
+        }
+    }
+
+    @Test
+    void requestsAreAcceptedOnAnyAddressWithAnExplicitPort() throws Exception {
+        // With a configured proxy port, requests reach the shared server through the proxy, e.g. on loopback
+        List<ServletContextHelper> helpers = new CopyOnWriteArrayList<>();
+        JakartaWhiteboardServletContainerAdapter adapter = new JakartaWhiteboardServletContainerAdapter(
+                fakeBundleContext(() -> new String[] { "http://0.0.0.0:8080/" }, helpers));
+
+        adapter.addConnector("192.0.2.1", 80);
+        adapter.registerServlet("/upnpcallback", proxy(Servlet.class, (p, m, a) -> null));
+        try {
+            assertEquals(0, handleSecurity(helpers.get(0), "192.0.2.1"));
+            assertEquals(0, handleSecurity(helpers.get(0), "127.0.0.1"));
+        } finally {
+            adapter.stopIfRunning();
+        }
+    }
+
+    @Test
+    void requestsAreAcceptedOnAnyAddressWithAWildcardConnector() throws Exception {
+        List<ServletContextHelper> helpers = new CopyOnWriteArrayList<>();
+        JakartaWhiteboardServletContainerAdapter adapter = new JakartaWhiteboardServletContainerAdapter(
+                fakeBundleContext(() -> new String[] { "http://0.0.0.0:8080/" }, helpers));
+
+        adapter.addConnector("0.0.0.0", -1);
+        adapter.registerServlet("/upnpcallback", proxy(Servlet.class, (p, m, a) -> null));
+        try {
+            assertEquals(0, handleSecurity(helpers.get(0), "192.0.2.1"));
+            assertEquals(0, handleSecurity(helpers.get(0), "127.0.0.1"));
+        } finally {
+            adapter.stopIfRunning();
+        }
+    }
+
+    @Test
+    void stopIfRunningForgetsTheConnectors() throws Exception {
+        List<ServletContextHelper> helpers = new CopyOnWriteArrayList<>();
+        JakartaWhiteboardServletContainerAdapter adapter = new JakartaWhiteboardServletContainerAdapter(
+                fakeBundleContext(() -> new String[] { "http://0.0.0.0:8080/" }, helpers));
+
+        adapter.addConnector("192.0.2.129", -1);
+        adapter.addConnector("192.0.2.129", 80);
+        adapter.registerServlet("/upnpcallback", proxy(Servlet.class, (p, m, a) -> null));
+        adapter.stopIfRunning();
+
+        // The router was restarted, with another address and without the explicit port
+        adapter.addConnector("192.0.2.1", -1);
+        adapter.registerServlet("/upnpcallback", proxy(Servlet.class, (p, m, a) -> null));
+        try {
+            for (ServletContextHelper helper : helpers) {
+                assertEquals(0, handleSecurity(helper, "192.0.2.1"));
+                assertEquals(HttpServletResponse.SC_NOT_FOUND, handleSecurity(helper, "192.0.2.129"));
+                assertEquals(HttpServletResponse.SC_NOT_FOUND, handleSecurity(helper, "127.0.0.1"));
+            }
+        } finally {
+            adapter.stopIfRunning();
+        }
+    }
+
+    /**
+     * @return the status of the error {@code helper} sent for a request received on {@code localAddress}, {@code 0}
+     *         if it accepted the request
+     */
+    private static int handleSecurity(ServletContextHelper helper, String localAddress) throws IOException {
+        List<Integer> errors = new CopyOnWriteArrayList<>();
+        HttpServletRequest request = proxy(HttpServletRequest.class,
+                (p, m, a) -> "getLocalAddr".equals(m.getName()) ? localAddress : null);
+        HttpServletResponse response = proxy(HttpServletResponse.class, (p, m, a) -> {
+            if ("sendError".equals(m.getName())) {
+                errors.add((Integer) a[0]);
+            }
+            return null;
+        });
+        boolean accepted = helper.handleSecurity(request, response);
+        assertEquals(accepted, errors.isEmpty(), "A refused request has to be answered");
+        return accepted ? 0 : errors.get(0);
+    }
+
+    /**
+     * Like {@link #fakeBundleContext(Supplier)}, but also accepts service registrations and collects the registered
+     * {@link ServletContextHelper}s in {@code helpers}.
+     */
+    private static BundleContext fakeBundleContext(Supplier<String[]> endpoints, List<ServletContextHelper> helpers) {
+        BundleContext runtimeOnly = fakeBundleContext(endpoints);
+        return proxy(BundleContext.class, (proxyInstance, method, args) -> {
+            if ("registerService".equals(method.getName())) {
+                if (args[1] instanceof ServletContextHelper helper) {
+                    helpers.add(helper);
+                }
+                return proxy(ServiceRegistration.class, (p, m, a) -> null);
+            }
+            return method.invoke(runtimeOnly, args);
+        });
     }
 
     private static BundleContext fakeBundleContext(Supplier<String[]> endpoints) {

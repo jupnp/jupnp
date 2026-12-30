@@ -31,10 +31,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A singleton wrapper of a <code>org.eclipse.jetty.server.Server</code>.
+ * A wrapper of a <code>org.eclipse.jetty.server.Server</code>.
  * <p>
  * This {@link ServletContainerAdapter} starts a Jetty 9.4.x instance on its own and stops it.
  * Only one single context and servlet is registered, to handle UPnP requests.
+ * </p>
+ * <p>
+ * A container serves exactly one UPnP stack at a time: the requests of all connectors are handled by the first
+ * servlet registered, and {@link #stopIfRunning()} stops all of them. The shared {@link #INSTANCE} is therefore
+ * only suitable if a process never runs two stacks at once; otherwise give each stack its own instance.
  * </p>
  * <p>
  * This implementation is also used on Android, dependencies are <code>jetty-server</code> and
@@ -48,12 +53,15 @@ public class Jetty9ServletContainer implements ServletContainerAdapter {
 
     private final Logger logger = LoggerFactory.getLogger(Jetty9ServletContainer.class.getName());
 
-    // Singleton
+    // Shared instance, for processes with a single UPnP stack
     public static final Jetty9ServletContainer INSTANCE = new Jetty9ServletContainer();
 
     protected Server server;
 
-    private Jetty9ServletContainer() {
+    /**
+     * Creates a container with its own Jetty server, independent of the shared {@link #INSTANCE}.
+     */
+    public Jetty9ServletContainer() {
         resetServer();
     }
 

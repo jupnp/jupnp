@@ -32,8 +32,15 @@ public class ServletConnection implements Connection {
 
     protected HttpServletRequest request;
 
+    // Read once: the container may recycle the request while it is still being processed (e.g. after the
+    // asynchronous timeout) and no longer knows the addresses of the connection then
+    private final String remoteAddress;
+    private final String localAddress;
+
     public ServletConnection(HttpServletRequest request) {
         this.request = request;
+        this.remoteAddress = request.getRemoteAddr();
+        this.localAddress = request.getLocalAddr();
     }
 
     public HttpServletRequest getRequest() {
@@ -45,19 +52,31 @@ public class ServletConnection implements Connection {
         return isConnectionOpen(getRequest());
     }
 
+    /**
+     * @return The address as it was when this connection was created, <code>null</code> if the container did
+     *         not know it.
+     */
     @Override
     public InetAddress getRemoteAddress() {
-        try {
-            return InetAddress.getByName(getRequest().getRemoteAddr());
-        } catch (UnknownHostException e) {
-            throw new RuntimeException(e);
-        }
+        return toInetAddress(remoteAddress);
     }
 
+    /**
+     * @return The address as it was when this connection was created, <code>null</code> if the container did
+     *         not know it.
+     */
     @Override
     public InetAddress getLocalAddress() {
+        return toInetAddress(localAddress);
+    }
+
+    private static InetAddress toInetAddress(String address) {
+        if (address == null || address.isEmpty()) {
+            // InetAddress#getByName(String) would return the loopback address
+            return null;
+        }
         try {
-            return InetAddress.getByName(getRequest().getLocalAddr());
+            return InetAddress.getByName(address);
         } catch (UnknownHostException e) {
             throw new RuntimeException(e);
         }
