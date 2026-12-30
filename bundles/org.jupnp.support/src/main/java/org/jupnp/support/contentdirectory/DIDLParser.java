@@ -1042,13 +1042,22 @@ public class DIDLParser extends SAXParser {
      * </p>
      * <p>
      * The content comes from a remote device, parsing fails if its elements are nested deeper than {@link #MAX_DEPTH}
-     * levels.
+     * levels or if one of them has more than {@link #MAX_ATTRIBUTES} attributes.
      * </p>
      */
     @SuppressWarnings({ "rawtypes", "unchecked" })
     public static class DescMetaHandler extends Handler<DescMeta> {
 
         public static final int MAX_DEPTH = 64;
+
+        /**
+         * The maximum number of attributes of a single element, parsing fails if an element has more.
+         * <p>
+         * A DOM element compares every added attribute with those it already has, so the time to copy them grows with
+         * the square of their number.
+         * </p>
+         */
+        public static final int MAX_ATTRIBUTES = 256;
 
         protected Element current;
         protected int depth;
@@ -1073,6 +1082,9 @@ public class DIDLParser extends SAXParser {
                 throw new SAXException("Elements in 'desc' are nested deeper than " + MAX_DEPTH + " levels");
             }
             depth++;
+            if (attributes.getLength() > MAX_ATTRIBUTES) {
+                throw new SAXException("Element in 'desc' has more than " + MAX_ATTRIBUTES + " attributes");
+            }
 
             Element newEl = getInstance().getMetadata().createElementNS(uri, qName);
             for (int i = 0; i < attributes.getLength(); i++) {

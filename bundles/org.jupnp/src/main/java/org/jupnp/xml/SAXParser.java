@@ -17,7 +17,9 @@ package org.jupnp.xml;
 
 import java.net.URI;
 import java.net.URL;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedList;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.SAXParserFactory;
@@ -168,7 +170,9 @@ public class SAXParser {
         protected I instance;
         protected Handler parent;
         protected StringBuilder characters = new StringBuilder();
-        protected Attributes attributes;
+        protected Attributes attributes = new AttributesImpl();
+        // Not an ArrayDeque, subclasses may have set the attributes to null
+        private final Deque<Attributes> enclosingAttributes = new LinkedList<>();
         private boolean elementEnded;
 
         public Handler(I instance) {
@@ -208,6 +212,8 @@ public class SAXParser {
             if (parser != null && parent != null) {
                 parser.setContentHandler(parent);
                 attributes = null;
+                // The parent has seen the start of the element that ended here, but doesn't see its end
+                parent.elementEnded = true;
             }
         }
 
@@ -218,8 +224,9 @@ public class SAXParser {
         @Override
         public void startElement(String uri, String localName, String qName, Attributes attributes)
                 throws SAXException {
+            leaveEndedElement();
             this.characters = new StringBuilder();
-            this.elementEnded = false;
+            this.enclosingAttributes.push(this.attributes);
             this.attributes = new AttributesImpl(attributes); // see http://docstore.mik.ua/orelly/xml/sax2/ch05_01.htm,
                                                               // section 5.1.1
             logger.trace("{} starting: {}", getClass().getSimpleName(), localName);
@@ -227,13 +234,13 @@ public class SAXParser {
 
         @Override
         public void characters(char[] ch, int start, int length) throws SAXException {
-            discardCharactersOfEndedElement();
+            leaveEndedElement();
             characters.append(ch, start, length);
         }
 
         @Override
         public void endElement(String uri, String localName, String qName) throws SAXException {
-            discardCharactersOfEndedElement();
+            leaveEndedElement();
             elementEnded = true;
 
             if (isLastElement(uri, localName, qName)) {
@@ -246,13 +253,15 @@ public class SAXParser {
         }
 
         /**
-         * The collected characters belong to the element that ends first. Subclasses read them after calling
-         * {@link #endElement(String, String, String)}, so they can only be discarded on the next event. Otherwise
-         * every enclosing element would read the text of an already ended element again.
+         * The collected characters and the attributes belong to the element that ends first. Subclasses read them
+         * after calling {@link #endElement(String, String, String)}, so they can only be replaced on the next event.
+         * Otherwise every enclosing element would read the text and the attributes of an already ended element again.
          */
-        private void discardCharactersOfEndedElement() {
+        private void leaveEndedElement() {
             if (elementEnded) {
                 characters = new StringBuilder();
+                Attributes enclosing = enclosingAttributes.poll();
+                attributes = enclosing != null ? enclosing : new AttributesImpl();
                 elementEnded = false;
             }
         }
@@ -261,6 +270,10 @@ public class SAXParser {
             return false;
         }
 
+        /**
+         * @return The attributes of the element that started or ended last. When an element ends these are its own
+         *         attributes, not those of an element nested in it.
+         */
         protected Attributes getAttributes() {
             return attributes;
         }
