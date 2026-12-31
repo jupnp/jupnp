@@ -102,8 +102,8 @@ Export-Package:
 	org.objectweb.asm.tree.analysis;version='[9.10.1,9.10.2)',\
 	org.objectweb.asm.util;version='[9.10.1,9.10.2)',\
 	biz.aQute.tester.junit-platform;version='[7.5.0,7.5.1)',\
-	org.jupnp;version='[4.0.1,4.0.2)',\
-	org.jupnp.osgi.tests.jetty12.jakarta.whiteboard;version='[4.0.1,4.0.2)',\
-	org.jupnp.transport.jakarta.servlet;version='[4.0.1,4.0.2)',\
-	org.jupnp.transport.jakarta.whiteboard;version='[4.0.1,4.0.2)',\
-	org.jupnp.transport.jetty12;version='[4.0.1,4.0.2)'
+	org.jupnp;version='[4.0.2,4.0.3)',\
+	org.jupnp.osgi.tests.jetty12.jakarta.whiteboard;version='[4.0.2,4.0.3)',\
+	org.jupnp.transport.jakarta.servlet;version='[4.0.2,4.0.3)',\
+	org.jupnp.transport.jakarta.whiteboard;version='[4.0.2,4.0.3)',\
+	org.jupnp.transport.jetty12;version='[4.0.2,4.0.3)'
