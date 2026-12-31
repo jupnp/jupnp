@@ -390,7 +390,10 @@ These changes are in `org.jupnp.osgi`:
   If your bundle uses the prefix, control points see the device with a new UDN, for example `uuid:X` instead of `uuid:uuid:X`.
 - `UPnPIcon#getInputStream()` loads the icon of a remote device completely before it returns.
   It uses the HTTP client of jUPnP, and throws an `IOException` if the request takes longer than its timeout (`timeoutSeconds`, 10 seconds by default) or if the icon is larger than 2 MiB.
-  The URL of the icon must have the same IP address as the device descriptor, redirects are not followed, and a response with a `text` content type is refused.
+  The URL of the icon must have the same IP address as the device descriptor, and redirects are not followed.
+- Icons of remote devices must have an `image` media type, SVG and other XML formats are not supported.
+  `UPnPIcon#getInputStream()` throws an `IOException` if the device descriptor or the response has another media type. A missing media type and a response with `application/octet-stream` are accepted.
+  `UPnPIcon#getMimeType()` returns the media type of the device descriptor in lower case and without parameters, or `application/octet-stream` if it is missing or not supported.
 
 ## Limits and network checks
 

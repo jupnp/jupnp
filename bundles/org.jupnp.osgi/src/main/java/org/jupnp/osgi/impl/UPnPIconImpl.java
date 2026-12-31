@@ -21,18 +21,23 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.jupnp.UpnpService;
 import org.jupnp.model.message.StreamRequestMessage;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.header.ContentTypeHeader;
+import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.Icon;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.osgi.util.OSGiContext;
 import org.jupnp.transport.Router;
 import org.jupnp.transport.RouterException;
+import org.jupnp.util.MimeType;
 import org.osgi.service.upnp.UPnPIcon;
 
 /**
@@ -40,15 +45,29 @@ import org.osgi.service.upnp.UPnPIcon;
  */
 public class UPnPIconImpl implements UPnPIcon {
 
+    private static final String UNKNOWN_MIME_TYPE = "application/octet-stream";
+
+    /**
+     * The characters that RFC 6838 allows in the name of a subtype.
+     */
+    private static final Pattern SUBTYPE = Pattern.compile("[a-z0-9][a-z0-9!#$&^_.+-]*");
+
     private final Icon icon;
 
     public UPnPIconImpl(Icon icon) {
         this.icon = icon;
     }
 
+    /**
+     * @return The declared media type in lower case and without parameters. If it is missing or not supported, this is
+     *         <code>application/octet-stream</code> and not <code>null</code>: without a type the receiver of the icon
+     *         would have to guess it from the content.
+     */
     @Override
     public String getMimeType() {
-        return icon.getMimeType().toString();
+        MimeType mimeType = icon.getMimeType();
+        return isSupportedIconMimeType(mimeType) ? mimeType.toStringNoParameters().toLowerCase(Locale.ROOT)
+                : UNKNOWN_MIME_TYPE;
     }
 
     @Override
@@ -87,6 +106,11 @@ public class UPnPIconImpl implements UPnPIcon {
             return null;
         }
 
+        MimeType declaredMimeType = icon.getMimeType();
+        if (declaredMimeType != null && !isSupportedIconMimeType(declaredMimeType)) {
+            throw new IOException("The icon of a remote device has no acceptable media type");
+        }
+
         URI uri;
         try {
             uri = ((RemoteDevice) device).normalizeServiceURI(icon.getUri()).toURI();
@@ -118,11 +142,29 @@ public class UPnPIconImpl implements UPnPIcon {
             throw new IOException("Loading the icon of a remote device failed, response status: "
                     + response.getOperation().getStatusCode());
         }
-        ContentTypeHeader contentType = response.getContentTypeHeader();
-        if (contentType != null && contentType.isText()) {
-            throw new IOException("The remote device responded with a text instead of an icon");
+        List<UpnpHeader> contentTypes = response.getHeaders().get(UpnpHeader.Type.CONTENT_TYPE);
+        if (contentTypes != null) {
+            for (UpnpHeader header : contentTypes) {
+                if (header instanceof ContentTypeHeader
+                        && !isSupportedResponseMimeType(((ContentTypeHeader) header).getValue())) {
+                    throw new IOException("The remote device responded with an unacceptable content type for an icon");
+                }
+            }
         }
         byte[] image = response.getBodyBytes();
         return new ByteArrayInputStream(image == null ? new byte[0] : image);
+    }
+
+    private static boolean isSupportedResponseMimeType(MimeType mimeType) {
+        return mimeType == null || isSupportedIconMimeType(mimeType)
+                || UNKNOWN_MIME_TYPE.equalsIgnoreCase(mimeType.toStringNoParameters());
+    }
+
+    private static boolean isSupportedIconMimeType(MimeType mimeType) {
+        if (mimeType == null || !"image".equals(mimeType.getType().toLowerCase(Locale.ROOT))) {
+            return false;
+        }
+        String subtype = mimeType.getSubtype().toLowerCase(Locale.ROOT);
+        return SUBTYPE.matcher(subtype).matches() && !"svg".equals(subtype) && !subtype.endsWith("+xml");
     }
 }

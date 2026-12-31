@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -55,5 +56,19 @@ class MimeTypeTest {
         String value = "image/png;" + "flag;".repeat(1_000_000);
         MimeType mimeType = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> MimeType.valueOf(value));
         assertEquals(Map.of("flag", ""), mimeType.getParameters());
+    }
+
+    @Test
+    void hashCodeIsCaseInsensitiveAcrossLocales() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(new Locale("tr", "TR"));
+            MimeType upper = MimeType.valueOf("IMAGE/ICON");
+            MimeType lower = MimeType.valueOf("image/icon");
+            assertEquals(lower, upper);
+            assertEquals(lower.hashCode(), upper.hashCode());
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 }

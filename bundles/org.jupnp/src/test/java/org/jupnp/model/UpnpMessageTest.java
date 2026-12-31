@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.jupnp.model.message.StreamResponseMessage;
 import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpResponse;
+import org.jupnp.model.message.header.ContentTypeHeader;
 
 class UpnpMessageTest {
 
@@ -77,5 +78,26 @@ class UpnpMessageTest {
 
         message.setBody("other");
         assertArrayEquals("other".getBytes(StandardCharsets.UTF_8), message.getBodyBytes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "text/xml", "TEXT/XML", "Text/Xml; charset=\"utf-8\"", "text/XML" })
+    void udaCompliantXmlContentTypeIsCaseInsensitive(String contentType) {
+        ContentTypeHeader header = new ContentTypeHeader(contentType);
+        assertTrue(header.isText());
+        assertTrue(header.isUDACompliantXML());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "TEXT/XML; charset=\"utf-16\"", "Text/Plain; charset=\"utf-16\"" })
+    void textBodyCharactersDecodeDeclaredCharsetRegardlessOfContentTypeCase(String contentType) {
+        byte[] utf16Bom = { (byte) 0xFE, (byte) 0xFF };
+        StreamResponseMessage message = new StreamResponseMessage(new UpnpResponse(UpnpResponse.Status.OK));
+        message.getHeaders().add("Content-Type", contentType);
+        message.setBodyCharacters(utf16Bom);
+
+        assertTrue(message.isContentTypeText());
+        assertEquals("", message.getBodyString());
+        assertEquals(0, message.getBodyBytes().length);
     }
 }

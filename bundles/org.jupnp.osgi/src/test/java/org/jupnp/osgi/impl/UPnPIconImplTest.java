@@ -122,10 +122,61 @@ class UPnPIconImplTest {
         assertNotLoaded();
     }
 
-    @Test
-    void doesNotReturnText() throws Exception {
-        response = createResponse(200, "text/html");
+    @ParameterizedTest
+    @ValueSource(strings = { "text/html", "Text/html", "TEXT/HTML", "TEXT/XML", "image/svg+xml", "IMAGE/SVG+XML",
+            "application/xhtml+xml", "application/xml" })
+    void doesNotReturnNonIconContentType(String contentType) throws Exception {
+        response = createResponse(200, contentType);
         assertNotLoaded();
+    }
+
+    @Test
+    void doesNotReturnResponseWithAdditionalNonIconContentType() throws Exception {
+        response = createResponse(200, "image/png");
+        response.getHeaders().add("Content-Type", "text/html");
+        assertNotLoaded();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "text/html", "Text/html", "image/svg+xml", "application/xhtml+xml", "image/*",
+            "image/png,", "image/p ng", "\u0130mage/png", "\u0131mage/png" })
+    void doesNotLoadIconWithUnsupportedDeclaredMimeType(String declaredMimeType) throws Exception {
+        UPnPIconImpl icon = createIcon("/icon", null, declaredMimeType);
+        assertEquals("application/octet-stream", icon.getMimeType());
+        assertNotRequested(icon);
+    }
+
+    @Test
+    void loadsIconWithMissingDeclaredMimeType() throws Exception {
+        UPnPIconImpl icon = createIcon("/icon", null, null);
+        assertEquals("application/octet-stream", icon.getMimeType());
+        try (InputStream in = icon.getInputStream()) {
+            assertArrayEquals(image, in.readAllBytes());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "IMAGE/PNG", "image/png; charset=\"utf-8\"", "application/octet-stream", "", "jpg" })
+    void loadsIconWithCompatibleOrIgnoredResponseContentType(String contentType) throws Exception {
+        response = createResponse(200, contentType);
+        UPnPIconImpl icon = createIcon("/icon", null, "IMAGE/PNG; charset=\"utf-8\"");
+        assertEquals("image/png", icon.getMimeType());
+        try (InputStream in = icon.getInputStream()) {
+            assertArrayEquals(image, in.readAllBytes());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "image/png;x=\"\\\", text/html;y=\\\"\"", "image/png;x=\"a\r\nb\"",
+            "image/png;a, text/html" })
+    void doesNotReturnParametersOfDeclaredMimeType(String declaredMimeType) throws Exception {
+        assertEquals("image/png", createIcon("/icon", null, declaredMimeType).getMimeType());
+    }
+
+    @Test
+    void returnsNullInputStreamForLocalDeviceIcon() throws Exception {
+        Icon localIcon = new Icon("image/png", 48, 48, 24, "icon.png", image);
+        assertNull(new UPnPIconImpl(localIcon).getInputStream());
     }
 
     /**
@@ -181,7 +232,11 @@ class UPnPIconImplTest {
     }
 
     private static UPnPIconImpl createIcon(String iconUri, String baseUrl) throws Exception {
-        Icon icon = new Icon("image/png", 48, 48, 24, URI.create(iconUri));
+        return createIcon(iconUri, baseUrl, "image/png");
+    }
+
+    private static UPnPIconImpl createIcon(String iconUri, String baseUrl, String mimeType) throws Exception {
+        Icon icon = new Icon(mimeType, 48, 48, 24, URI.create(iconUri));
         URL base = baseUrl != null ? new URL(baseUrl) : null;
         new RemoteDevice(
                 new RemoteDeviceIdentity(new UDN("test"), 1800, new URL("http://192.0.2.1:8080/device.xml"), null,

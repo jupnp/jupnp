@@ -49,10 +49,10 @@ public class ContentTypeHeader extends UpnpHeader<MimeType> {
 
     public boolean isUDACompliantXML() {
         // UDA spec says "must be text/xml", however, sometimes you get a charset token as well...
-        return isText() && getValue().getSubtype().equals(DEFAULT_CONTENT_TYPE.getSubtype());
+        return isText() && getValue().getSubtype().equalsIgnoreCase(DEFAULT_CONTENT_TYPE.getSubtype());
     }
 
     public boolean isText() {
-        return getValue() != null && getValue().getType().equals(DEFAULT_CONTENT_TYPE.getType());
+        return getValue() != null && getValue().getType().equalsIgnoreCase(DEFAULT_CONTENT_TYPE.getType());
     }
 }
